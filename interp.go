@@ -397,7 +397,7 @@ func (m *Machine) StoreLine(number int, text string) error {
 		return nil
 	}
 	if _, err := parseSourceLine(text, m.extendBefore(number)); err != nil {
-		return err
+		return attachLine(err, number)
 	}
 	if m.Program == nil {
 		m.Program = map[int]string{}
@@ -460,7 +460,7 @@ func (m *Machine) LoadSource(text, name string) error {
 		rest string
 	}
 	var lines []srcLine
-	for _, raw := range strings.Split(text, "\n") {
+	for _, raw := range strings.Split(unfoldBasicSource(text), "\n") {
 		line := strings.TrimRight(raw, "\r")
 		if strings.TrimSpace(line) == "" {
 			continue
@@ -487,6 +487,56 @@ func (m *Machine) LoadSource(text, name string) error {
 		}
 	}
 	return nil
+}
+
+// unfoldBasicSource joins BASIC-PLUS continuation lines. A physical line
+// without a line number continues the previous numbered line (the DECUS
+// archive writes those as a leading tab). A trailing & is also stripped;
+// the tokenizer still treats & before a newline as a continuation.
+func unfoldBasicSource(text string) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	text = strings.ReplaceAll(text, "\x00", "")
+	var logical []string
+	cur := ""
+	for _, raw := range strings.Split(text, "\n") {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		indented := raw[0] == ' ' || raw[0] == '\t'
+		body := strings.TrimLeft(raw, " \t")
+		startsNum := len(body) > 0 && body[0] >= '0' && body[0] <= '9'
+		wrap := cur != "" && indented
+		numbered := startsNum && !wrap
+		if numbered {
+			if cur != "" {
+				logical = append(logical, cur)
+			}
+			cur = strings.TrimRight(raw, " \t")
+			if strings.HasSuffix(cur, "&") {
+				cur = strings.TrimRight(strings.TrimSuffix(cur, "&"), " \t")
+			}
+			continue
+		}
+		if cur == "" {
+			continue
+		}
+		piece := strings.TrimLeft(raw, " \t")
+		if strings.HasSuffix(cur, "&") {
+			cur = strings.TrimRight(strings.TrimSuffix(cur, "&"), " \t")
+		}
+		cur += piece
+		if strings.HasSuffix(cur, "&") {
+			cur = strings.TrimRight(strings.TrimSuffix(cur, "&"), " \t")
+		}
+	}
+	if cur != "" {
+		logical = append(logical, cur)
+	}
+	if len(logical) == 0 {
+		return ""
+	}
+	return strings.Join(logical, "\n") + "\n"
 }
 
 func (m *Machine) LoadCompiled(text, name string, privImage bool) error {

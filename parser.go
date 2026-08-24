@@ -288,7 +288,11 @@ func (p *parser) parseLine() ([]stmt, error) {
 	var stmts []stmt
 	for p.tok().kind != tokEOF && p.tok().kind != tokEOL {
 		if p.tok().kind == tokKeyword && p.tok().text == "REM" {
+			p.i++
 			stmts = append(stmts, stmt{kind: stRem})
+			if p.acceptKind(tokBackslash) || p.acceptKind(tokColon) {
+				continue
+			}
 			break
 		}
 		s, err := p.parseStatement()
@@ -441,6 +445,25 @@ func (p *parser) atStop() bool {
 	return k == tokEOF || k == tokEOL || k == tokBackslash || k == tokColon
 }
 
+func (p *parser) canStartPrintItem() bool {
+	if p.atStop() || p.modifierStart() {
+		return false
+	}
+	t := p.tok()
+	if t.kind == tokKeyword && t.text == "ELSE" {
+		return false
+	}
+	switch t.kind {
+	case tokNumber, tokString, tokIdent, tokLParen:
+		return true
+	case tokOp:
+		return t.text == "+" || t.text == "-"
+	case tokKeyword:
+		return t.text == "TAB" || t.text == "SPC" || t.text == "NOT"
+	}
+	return false
+}
+
 func (p *parser) openClause() bool {
 	t := p.tok()
 	if t.kind != tokKeyword && t.kind != tokIdent {
@@ -530,8 +553,10 @@ func (p *parser) parsePrint() (stmt, error) {
 		}
 		if p.tok().kind == tokComma || p.tok().kind == tokSemi {
 			if p.tok().kind == tokComma {
+				s.items = append(s.items, printItem{sep: "TAB"})
 				s.trailing = "TAB"
 			} else {
+				s.items = append(s.items, printItem{sep: "NONE"})
 				s.trailing = "NONE"
 			}
 			p.i++
@@ -555,6 +580,10 @@ func (p *parser) parsePrint() (stmt, error) {
 		} else if p.acceptKind(tokSemi) {
 			s.items = append(s.items, printItem{sep: "NONE"})
 			s.trailing = "NONE"
+		} else if p.canStartPrintItem() {
+			s.items = append(s.items, printItem{sep: "NONE"})
+			s.trailing = "NONE"
+			continue
 		} else {
 			break
 		}
@@ -585,7 +614,9 @@ func (p *parser) parseInput() (stmt, error) {
 		s.hasPrompt = true
 		p.i++
 		if !p.acceptKind(tokSemi) && !p.acceptKind(tokComma) {
-			return stmt{}, basicErr("Syntax error")
+			if p.tok().kind != tokIdent {
+				return stmt{}, basicErr("Syntax error")
+			}
 		}
 	}
 	v, err := p.parseVarRef()
@@ -712,8 +743,11 @@ func (p *parser) parseIf() (stmt, error) {
 	if err != nil {
 		return stmt{}, err
 	}
-	if err := p.expectKw("THEN"); err != nil {
-		return stmt{}, err
+	// BASIC-PLUS allows IF cond GOTO n and IF cond GOSUB n without THEN.
+	if !p.acceptKw("THEN") {
+		if p.tok().kind != tokKeyword || (p.tok().text != "GOTO" && p.tok().text != "GOSUB") {
+			return stmt{}, basicErr("Syntax error")
+		}
 	}
 	thenPart, err := p.parseBranch(true)
 	if err != nil {
@@ -1015,8 +1049,14 @@ func (p *parser) parseOpen() (stmt, error) {
 	}
 	mode := "RANDOM"
 	if p.acceptKw("FOR") {
-		if p.tok().kind == tokKeyword && (p.tok().text == "INPUT" || p.tok().text == "OUTPUT" || p.tok().text == "APPEND") {
+		if p.tok().kind == tokKeyword && (p.tok().text == "INPUT" || p.tok().text == "OUTPUT" || p.tok().text == "APPEND" || p.tok().text == "RANDOMIZE") {
 			mode = p.tok().text
+			if mode == "RANDOMIZE" {
+				mode = "RANDOM"
+			}
+			p.i++
+		} else if p.tok().kind == tokIdent && p.tok().text == "RANDOM" {
+			mode = "RANDOM"
 			p.i++
 		} else {
 			return stmt{}, basicErr("Syntax error")
@@ -1248,9 +1288,10 @@ func (p *parser) identName() (string, error) {
 	return name, nil
 }
 
-// checkIdent enforces V7 name rules. NOEXTEND is one letter plus optional
-// $ or % (and FN plus one letter: FNA, FNR$). EXTEND allows up to 29
-// characters after the type suffix is stripped. Built-ins are exempt.
+// checkIdent enforces V7 name rules. NOEXTEND is a letter, optional digit,
+// and optional $ or % (A, A1, A$, A1$; FN plus the same: FNA, FNR1$).
+// EXTEND allows up to 29 characters after the type suffix is stripped.
+// Built-ins are exempt.
 func (p *parser) checkIdent(name string) error {
 	n := name
 	if strings.HasSuffix(n, "$") || strings.HasSuffix(n, "%") {
@@ -1268,10 +1309,17 @@ func (p *parser) checkIdent(name string) error {
 	if strings.HasPrefix(n, "FN") {
 		n = n[2:]
 	}
-	if len(n) != 1 || n[0] < 'A' || n[0] > 'Z' {
+	if len(n) == 0 || n[0] < 'A' || n[0] > 'Z' {
 		return basicErr("Syntax error")
 	}
-	return nil
+	n = n[1:]
+	if len(n) == 0 {
+		return nil
+	}
+	if len(n) == 1 && n[0] >= '0' && n[0] <= '9' {
+		return nil
+	}
+	return basicErr("Syntax error")
 }
 
 func (p *parser) parseVarRef() (*varRef, error) {
@@ -1521,6 +1569,11 @@ func (p *parser) parsePrimary() (expr, error) {
 			}
 			if err := p.expectKind(tokRParen); err != nil {
 				return nil, err
+			}
+			if alias, ok := builtinAlias[name]; ok {
+				name = alias
+			} else if !builtins[name] && builtins[name+"$"] {
+				name = name + "$"
 			}
 			if builtins[name] || stringsHasPrefix(name, "FN") {
 				if stringsHasPrefix(name, "FN") {

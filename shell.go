@@ -23,9 +23,9 @@ import (
 // for its own releases, so a build reports the release it came from. Bump
 // Version and everything else follows.
 const (
-	Version       = "7.2-14"
-	SystemRelease = "V" + Version           // V7.2-14
-	SystemName    = "RSTS " + SystemRelease // RSTS V7.2-14
+	Version       = "7.2-15"
+	SystemRelease = "V" + Version           // V7.2-15
+	SystemName    = "RSTS " + SystemRelease // RSTS V7.2-15
 	SystemLong    = "RSTS/E " + SystemRelease
 )
 
@@ -190,6 +190,7 @@ resume a program after RENUM.
   LET  PRINT  INPUT  LINE INPUT  PRINT USING
   GOTO  GOSUB  RETURN  ON ... GOTO/GOSUB
   IF ... THEN ... ELSE
+  IF cond GOTO n / GOSUB n
   FOR ... TO ... STEP / NEXT
   FOR v=x WHILE cond / NEXT
   FOR v=x UNTIL cond / NEXT
@@ -224,8 +225,9 @@ resume a program after RENUM.
   INPUT LINE            same as LINE INPUT
   IF END #n THEN ...    true when the next read would be at EOF
   MID$(A$,i,n)=B$       replace n characters of A$ starting at i
-  EXTEND / NOEXTEND     default NOEXTEND: names are 1 character
-                            (A, A$, A%, FNA). EXTEND allows 29 characters.
+  EXTEND / NOEXTEND     default NOEXTEND: a letter, optional digit,
+                            optional $ or % (A, A1, A$, A1$, FNA).
+                            EXTEND allows 29 characters.
   SCALE n               round floating results to n decimals (0-6)
   NAME old AS new   KILL filespec
   END  STOP  REM  (or ! comment)
@@ -252,7 +254,10 @@ Logical: NOT AND OR XOR EQV IMP (16-bit bitwise)
 == is approximately equal (same as printed)
 ** is the same as ^
 LET A,B=n  sets every name
-A trailing & continues the line
+A trailing & continues the line; & at the start of a statement is PRINT
+Spaces around keywords are optional (GOTO20, NEXTI)
+LEFT/RIGHT/MID/CHR/STR without $ are the string functions
+RANDOM is RANDOMIZE
 Strings may use "..." or '...'
 Integer variables (%) are stored as integers
 `,

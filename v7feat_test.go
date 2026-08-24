@@ -289,6 +289,9 @@ func TestExtendNoExtend(t *testing.T) {
 	if strings.TrimSpace(out) != "OK" {
 		t.Fatalf("extend: %q", out)
 	}
+	if err := NewMachine(IO{}).LoadSource("10 A1$=\"X\"\n20 PRINT A1$\n30 END\n", "T"); err != nil {
+		t.Fatalf("NOEXTEND letter+digit: %v", err)
+	}
 	if err := NewMachine(IO{}).LoadSource("10 COUNT=1\n20 END\n", "T"); err == nil {
 		t.Fatal("NOEXTEND should reject COUNT")
 	}

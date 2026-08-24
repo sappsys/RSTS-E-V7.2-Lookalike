@@ -10,6 +10,35 @@ The emulator identifies itself with whichever it is built from:
 SYS(CHR$(1)) and the login banner both report it.
 
 
+V7.2-15   24-Aug-2026
+---------------------
+
+https://github.com/sappsys/RSTS-E-V7.2-Lookalike/releases/tag/V7.2-15
+
+  REM comments out the rest of the statement, including punctuation,
+  the same as !. REMARK is a REM. A syntax error on a numbered line
+  reports that line. NOEXTEND names are a letter, optional digit, and
+  optional $ or % (F1$, A1%), as on V7.2. IF cond GOTO n and IF cond
+  GOSUB n are legal without THEN. INPUT "prompt"X needs no comma.
+  Control characters other than newline are ignored, so a trailing
+  form-feed in a .BAS file is not an illegal character. PRINT , skips
+  a zone.
+
+  Spaces around keywords are optional (GOTO20, FORI=1TO3, NEXTI, DIMX).
+  & is PRINT unless it trails a line as a continuation. LEFT/RIGHT/MID
+  /CHR/STR without $ are the string functions. RANDOM is RANDOMIZE.
+  Adjacent PRINT items concatenate. A physical line that is indented
+  continues the previous line, even when the wrap starts with a digit
+  (CHR$( / 12%)). A string with no closing quote is closed at end of
+  line, as many DECUS listings omit it. 1E - 10 is the same as 1E-10.
+
+  Guest [100,100] is seeded with the DECUS RSTS-11 BASIC-PLUS programs
+  that load and compile here (DIR *.BAS). Names that were already a
+  guest sample were left as they were. samples/SAMPLES.md lists every
+  guest program, the REM/PRINT title from the listing, and a smoke RUN
+  (compile is not the same as doing the job).
+
+
 V7.2-14   24-Aug-2026
 ---------------------
 

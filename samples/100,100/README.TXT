@@ -41,6 +41,14 @@ Pascal games (RUN name or RUN name.PAS):
   SYSTAT/D            disk packs
   OLD PK              spawn a job on PK:
   OLD MITM            tap KB0: (at Bye) through PK:; Ctrl-C to stop
+  OLD BUNNY           DECUS bunny picture (PRINT # to KB: or LP:)
+  OLD PICTUR          DECUS name plate picture
+  OLD BLKJK           DECUS blackjack
+  OLD CUKALK          DECUS chuck-a-luck
+  OLD THEORM          DECUS Chinese remainder theorem
+  DIR *.BAS           other DECUS BASIC-PLUS programs in this account
+                      (many need data files or another program; they
+                      compile, they are not all playable as-is)
   SYSTAT              running jobs
   SHOW CPU            hardware configuration
   HELP HARDWARE       11/70 notes

@@ -2,6 +2,7 @@ package rsts
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -47,7 +48,7 @@ var keywords = map[string]bool{
 	"DIM": true, "DATA": true, "READ": true, "RESTORE": true, "END": true,
 	"STOP": true, "REM": true, "RUN": true, "LIST": true, "NEW": true,
 	"OLD": true, "SAVE": true, "DELETE": true, "OPEN": true, "CLOSE": true,
-	"AS": true, "FILE": true, "OUTPUT": true, "APPEND": true, "RANDOMIZE": true,
+	"AS": true, "FILE": true, "OUTPUT": true, "APPEND": true, "RANDOMIZE": true, "RANDOM": true,
 	"ON": true, "DEF": true, "AND": true, "OR": true, "NOT": true, "MOD": true,
 	"GO": true, "TAB": true, "SPC": true, "LINE": true, "REPLACE": true,
 	"CLEAR": true, "CHAIN": true, "NAME": true, "KILL": true, "SLEEP": true,
@@ -92,6 +93,22 @@ var builtins = map[string]bool{
 	"RECOUNT": true, "STATUS": true, "DET": true, "NUM": true, "NUM2": true,
 }
 
+// keywordsByLen is every reserved word, longest first, so GOTO wins over GO
+// and RANDOMIZE over RANDOM when the letters are jammed against the next token.
+var keywordsByLen []string
+
+func init() {
+	for kw := range keywords {
+		keywordsByLen = append(keywordsByLen, kw)
+	}
+	sort.Slice(keywordsByLen, func(i, j int) bool {
+		if len(keywordsByLen[i]) != len(keywordsByLen[j]) {
+			return len(keywordsByLen[i]) > len(keywordsByLen[j])
+		}
+		return keywordsByLen[i] < keywordsByLen[j]
+	})
+}
+
 type tokKind int
 
 const (
@@ -133,21 +150,27 @@ func (t *tokenizer) run() ([]token, error) {
 	n := len(t.text)
 	for t.i < n {
 		ch := t.text[t.i]
-		if ch == ' ' || ch == '\t' || ch == '\r' {
+		if ch == ' ' || ch == '\t' || ch == '\r' || (ch < ' ' && ch != '\n') {
 			t.i++
 			continue
 		}
 		if ch == '&' {
+			j := t.i + 1
+			for j < n && (t.text[j] == ' ' || t.text[j] == '\t') {
+				j++
+			}
+			if j < n && t.text[j] == '\r' {
+				j++
+			}
+			if j >= n || t.text[j] == '\n' {
+				t.i = j
+				if t.i < n && t.text[t.i] == '\n' {
+					t.i++
+				}
+				continue
+			}
+			tokens = append(tokens, token{kind: tokKeyword, text: "PRINT", pos: t.i})
 			t.i++
-			for t.i < n && (t.text[t.i] == ' ' || t.text[t.i] == '\t') {
-				t.i++
-			}
-			if t.i < n && t.text[t.i] == '\r' {
-				t.i++
-			}
-			if t.i < n && t.text[t.i] == '\n' {
-				t.i++
-			}
 			continue
 		}
 		if ch == '\n' {
@@ -156,9 +179,7 @@ func (t *tokenizer) run() ([]token, error) {
 			continue
 		}
 		if ch == '!' {
-			for t.i < n && t.text[t.i] != '\\' && t.text[t.i] != '\n' {
-				t.i++
-			}
+			t.skipComment()
 			continue
 		}
 		if ch == '"' || ch == '\'' {
@@ -245,29 +266,43 @@ func (t *tokenizer) readString() (token, error) {
 			t.i++
 			return token{kind: tokString, text: b.String(), pos: pos}, nil
 		}
+		if ch == '\n' {
+			return token{kind: tokString, text: b.String(), pos: pos}, nil
+		}
 		b.WriteByte(ch)
 		t.i++
 	}
-	return token{}, basicErr("Unclosed string")
+	return token{kind: tokString, text: b.String(), pos: pos}, nil
 }
 
 func (t *tokenizer) readNumber() (token, error) {
 	pos := t.i
 	n := len(t.text)
-	start := t.i
+	rawStart := t.i
 	for t.i < n && (unicode.IsDigit(rune(t.text[t.i])) || t.text[t.i] == '.') {
 		t.i++
 	}
 	if t.i < n && (t.text[t.i] == 'e' || t.text[t.i] == 'E') {
-		t.i++
-		if t.i < n && (t.text[t.i] == '+' || t.text[t.i] == '-') {
-			t.i++
+		j := t.i + 1
+		for j < n && (t.text[j] == ' ' || t.text[j] == '\t') {
+			j++
 		}
-		for t.i < n && unicode.IsDigit(rune(t.text[t.i])) {
-			t.i++
+		if j < n && (t.text[j] == '+' || t.text[j] == '-') {
+			j++
+			for j < n && (t.text[j] == ' ' || t.text[j] == '\t') {
+				j++
+			}
+		}
+		k := j
+		for k < n && unicode.IsDigit(rune(t.text[k])) {
+			k++
+		}
+		if k > j {
+			t.i = k
 		}
 	}
-	raw := t.text[start:t.i]
+	raw := t.text[rawStart:t.i]
+	raw = strings.ReplaceAll(strings.ReplaceAll(raw, " ", ""), "\t", "")
 	integer := false
 	if t.i < n && t.text[t.i] == '%' {
 		integer = true
@@ -296,15 +331,108 @@ func (t *tokenizer) readIdent() token {
 		break
 	}
 	name := strings.ToUpper(t.text[start:t.i])
+	if strings.HasPrefix(name, "REM") {
+		t.i = start + 3
+		t.skipComment()
+		return token{kind: tokKeyword, text: "REM", pos: pos}
+	}
+	if name == "RANDOM" {
+		return token{kind: tokKeyword, text: "RANDOMIZE", pos: pos}
+	}
 	if name == "GO" && t.peekWord() == "TO" {
 		t.skipWS()
 		t.i += 2
 		return token{kind: tokKeyword, text: "GOTO", pos: pos}
 	}
 	if keywords[name] {
+		if name == "RANDOM" {
+			name = "RANDOMIZE"
+		}
 		return token{kind: tokKeyword, text: name, pos: pos}
 	}
+	if builtins[name] {
+		return token{kind: tokIdent, text: name, pos: pos}
+	}
+	best := ""
+	for _, kw := range keywordsByLen {
+		if len(kw) >= len(name) || !strings.HasPrefix(name, kw) {
+			continue
+		}
+		if kw == "TAB" || kw == "SPC" || kw == "AND" || kw == "OR" || kw == "NOT" || kw == "MOD" || kw == "XOR" || kw == "EQV" || kw == "IMP" {
+			continue
+		}
+		rest := name[len(kw):]
+		if !jammedKeywordRest(kw, rest) {
+			continue
+		}
+		best = kw
+		break
+	}
+	if best != "" {
+		t.i = start + len(best)
+		if best == "RANDOM" {
+			best = "RANDOMIZE"
+		}
+		if best == "GO" && t.peekWord() == "TO" {
+			t.skipWS()
+			t.i += 2
+			best = "GOTO"
+		}
+		return token{kind: tokKeyword, text: best, pos: pos}
+	}
 	return token{kind: tokIdent, text: name, pos: pos}
+}
+
+func jammedKeywordRest(kw, rest string) bool {
+	if kw == "GO" {
+		return false
+	}
+	if rest == "" {
+		return false
+	}
+	if strings.HasSuffix(rest, "$") || strings.HasSuffix(rest, "%") {
+		rest = rest[:len(rest)-1]
+		if rest == "" {
+			return false
+		}
+	}
+	digit := true
+	for i := 0; i < len(rest); i++ {
+		if rest[i] < '0' || rest[i] > '9' {
+			digit = false
+			break
+		}
+	}
+	if digit {
+		return true
+	}
+	if keywords[rest] {
+		return true
+	}
+	if strings.HasPrefix(rest, "FN") {
+		return true
+	}
+	if rest[0] < 'A' || rest[0] > 'Z' {
+		return false
+	}
+	rest = rest[1:]
+	if rest == "" {
+		return true
+	}
+	return len(rest) == 1 && rest[0] >= '0' && rest[0] <= '9'
+}
+
+var builtinAlias = map[string]string{
+	"LEFT": "LEFT$", "RIGHT": "RIGHT$", "MID": "MID$",
+	"CHR": "CHR$", "STR": "STR$", "SPACE": "SPACE$", "STRING": "STRING$",
+	"NUM1": "NUM1$", "XLATE": "XLATE$",
+}
+
+func (t *tokenizer) skipComment() {
+	n := len(t.text)
+	for t.i < n && t.text[t.i] != '\\' && t.text[t.i] != '\n' {
+		t.i++
+	}
 }
 
 func (t *tokenizer) skipWS() {

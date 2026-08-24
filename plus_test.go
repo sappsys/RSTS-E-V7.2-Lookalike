@@ -471,3 +471,65 @@ func TestTimeTenthsAndKCT(t *testing.T) {
 		t.Fatalf("empty: %q", out)
 	}
 }
+
+func TestAmpersandPrint(t *testing.T) {
+	out := strings.TrimSpace(runProgram(t, "10 &\"HI\"\n20 END\n"))
+	if out != "HI" {
+		t.Fatalf("& PRINT: %q", out)
+	}
+}
+
+func TestJammedKeywords(t *testing.T) {
+	out := strings.TrimSpace(runProgram(t, "10 X=0\n20 GOTO40\n30 PRINT \"NO\"\n40 PRINT \"YES\"\n50 END\n"))
+	if out != "YES" {
+		t.Fatalf("GOTO40: %q", out)
+	}
+	out = strings.TrimSpace(runProgram(t, "10 FORI=1TO3\n20 PRINTI;\n30 NEXTI\n40 END\n"))
+	if !strings.Contains(out, "1") || !strings.Contains(out, "3") {
+		t.Fatalf("FORI NEXTI: %q", out)
+	}
+	out = strings.TrimSpace(runProgram(t, "10 DIMX(2)\n20 X(1)=7\n30 PRINT X(1)\n40 END\n"))
+	if !strings.Contains(out, "7") {
+		t.Fatalf("DIMX: %q", out)
+	}
+}
+
+func TestLeftWithoutDollar(t *testing.T) {
+	out := strings.TrimSpace(runProgram(t, "10 PRINT LEFT(\"ABCD\",2);RIGHT(\"ABCD\",3)\n20 END\n"))
+	if !strings.Contains(out, "AB") || !strings.Contains(out, "CD") {
+		t.Fatalf("LEFT/RIGHT: %q", out)
+	}
+}
+
+func TestRandomAlias(t *testing.T) {
+	if err := NewMachine(IO{}).LoadSource("10 RANDOM\n20 PRINT RND\n30 END\n", "T"); err != nil {
+		t.Fatalf("RANDOM: %v", err)
+	}
+}
+
+func TestRemarkAndPrintJuxtapose(t *testing.T) {
+	out := strings.TrimSpace(runProgram(t, "10 REMARK -- TITLE\n20 X=3\n30 PRINT \"N=\"X\"!\"\n40 END\n"))
+	if !strings.Contains(out, "N= 3") && !strings.Contains(out, "N=3") {
+		t.Fatalf("juxtapose: %q", out)
+	}
+}
+
+func TestSpacedExponent(t *testing.T) {
+	out := strings.TrimSpace(runProgram(t, "10 PRINT 1E - 2\n20 END\n"))
+	if !strings.Contains(out, ".01") && !strings.Contains(out, "0.01") {
+		t.Fatalf("1E - 2: %q", out)
+	}
+}
+
+func TestContinuationLines(t *testing.T) {
+	src := "10 A$=\"AB\"+\n\t\"CD\"\n20 PRINT A$\n30 END\n"
+	out := strings.TrimSpace(runProgram(t, src))
+	if out != "ABCD" {
+		t.Fatalf("continuation: %q", out)
+	}
+	src = "10 PRINT CHR$(\n\t65)\n20 END\n"
+	out = strings.TrimSpace(runProgram(t, src))
+	if out != "A" {
+		t.Fatalf("indented number wrap: %q", out)
+	}
+}
