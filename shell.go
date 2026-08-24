@@ -19,13 +19,13 @@ import (
 )
 
 // The system portrayed is RSTS/E V7.2 and does not change. DEC numbered
-// the update level after the dash, and this project uses that number for
-// its own releases, so a build reports the release it came from. Bump
+// the update level after the dash, and this project uses that number scheme
+// for its own releases, so a build reports the release it came from. Bump
 // Version and everything else follows.
 const (
-	Version       = "7.2-13"
-	SystemRelease = "V" + Version           // V7.2-13
-	SystemName    = "RSTS " + SystemRelease // RSTS V7.2-13
+	Version       = "7.2-14"
+	SystemRelease = "V" + Version           // V7.2-14
+	SystemName    = "RSTS " + SystemRelease // RSTS V7.2-14
 	SystemLong    = "RSTS/E " + SystemRelease
 )
 
@@ -4382,6 +4382,7 @@ func runConsoleINIT(sys *System) bool {
 }
 
 func Main(args []string) int {
+	maybeSelfUpdate(args)
 	envDisk := os.Getenv("RSTS_DISK")
 	diskFlag := ""
 	configPath := ""
@@ -4440,6 +4441,7 @@ Usage: rsts [options]
   --init          INIT dialogue on the console (before timesharing)
   --no-console    Telnet only
   --no-telnet     local console only
+  --no-update     do not check GitHub for a newer binary
   --version       print version
 
 config.toml keys (defaults and unused stay commented in the file):

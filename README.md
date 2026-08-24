@@ -6,7 +6,7 @@ This is **not** a PDP-11 CPU emulator and **not** RSTS/E V9/V10 (no DCL as the d
 
 ## Version
 
-The system portrayed is **RSTS/E V7.2** on a PDP-11/70, and that does not change. DEC numbered the update level after the dash — `V7.2-10` was a real one — and this project uses that number for its own releases. `V7.2-10` is the first release, `V7.2-11` the second, `V7.2-12` the third, `V7.2-13` this one, and the emulator reports whichever it was built from: `SYS(CHR$(1))`, the login banner, and `--version` all agree.
+The system portrayed is **RSTS/E V7.2** on a PDP-11/70, and that does not change. DEC numbered the update level after the dash — `V7.2-10` was a real one — and this project uses that number scheme for its own releases. The emulator reports whichever it was built from: `SYS(CHR$(1))`, the login banner, and `--version` all agree.
 
 Releases are on [GitHub](https://github.com/sappsys/RSTS-E-V7.2-Lookalike/releases); changes are in [CHANGELOG.txt](CHANGELOG.txt).
 
@@ -22,6 +22,8 @@ Or:
 ./build.sh          # writes bin/rsts
 ./bin/rsts
 ```
+
+On launch the binary asks GitHub if a newer tagged release has a build for this machine. If it does, it prints `Updating...`, replaces itself, and starts again. `--no-update` or `RSTS_NO_UPDATE=1` skips that. `--version` and `--help` do not check. `go run` is left alone.
 
 ## Build
 
@@ -83,7 +85,8 @@ Options:
 | `--init` | INIT dialogue on the console before timesharing |
 | `--no-console` | Telnet and serial only |
 | `--no-telnet` | Console and serial only |
-| `--version` | Print the release and CPU, e.g. `RSTS V7.2-13  (PDP-11/70)` |
+| `--no-update` | Do not check GitHub for a newer binary |
+| `--version` | Print the release and CPU, e.g. `RSTS V7.2-14  (PDP-11/70)` |
 
 `config.toml` lists every setting. Commented lines are defaults, or options that are not in use. Uncomment a line to override (`--disk`, `--port`, `--guest`, `--login`, `--no-console`, `--no-telnet` still win).
 
@@ -155,7 +158,7 @@ HELLO
 Account or Name: GUEST
 Password:
 
-RSTS V7.2-13  Job 1  KB0  17-Aug-26  7:23 PM
+RSTS V7.2-14  Job 1  KB0  17-Aug-26  7:23 PM
 User:  100,100
 
 Ready

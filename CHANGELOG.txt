@@ -5,17 +5,24 @@ Newest first.
 
 The system portrayed is RSTS/E V7.2 on a PDP-11/70, and that does not
 change. DEC numbered the update level after the dash -- V7.2-10 was a
-real one -- and this project uses that number for its own releases. So
-V7.2-10 is the first release here, V7.2-11 the second, V7.2-12 the
-third, V7.2-13 this one, and the emulator identifies itself with
-whichever it is built from: SYS(CHR$(1)) and the login banner both
-report it.
+real one -- and this project uses that number scheme for its own releases.
+The emulator identifies itself with whichever it is built from:
+SYS(CHR$(1)) and the login banner both report it.
+
+
+V7.2-14   24-Aug-2026
+---------------------
+
+https://github.com/sappsys/RSTS-E-V7.2-Lookalike/releases/tag/V7.2-14
+
+  On launch the binary checks GitHub for a newer tagged release of this
+  machine's build, prints Updating..., replaces itself, and relaunches.
+  --no-update and RSTS_NO_UPDATE skip the check.
 
 
 V7.2-13   21-Aug-2026
 ---------------------
 
-Fourth tagged release.
 https://github.com/sappsys/RSTS-E-V7.2-Lookalike/releases/tag/V7.2-13
 
   SYSTAT, SYS and WHO are legal at Bye with no login.
@@ -72,7 +79,6 @@ https://github.com/sappsys/RSTS-E-V7.2-Lookalike/releases/tag/V7.2-13
 V7.2-12   20-Aug-2026
 ---------------------
 
-Third tagged release.
 https://github.com/sappsys/RSTS-E-V7.2-Lookalike/releases/tag/V7.2-12
 
   NEW FOO.PAS, OLD FOO.PAS, LIST, EDIT, SAVE, COMPILE and RUN work on a
@@ -107,7 +113,6 @@ https://github.com/sappsys/RSTS-E-V7.2-Lookalike/releases/tag/V7.2-12
 V7.2-11   18-Aug-2026
 ---------------------
 
-Second tagged release.
 https://github.com/sappsys/RSTS-E-V7.2-Lookalike/releases/tag/V7.2-11
 
 BASIC-PLUS
@@ -304,8 +309,7 @@ Serial lines
 V7.2-10   18-Aug-2026
 ---------------------
 
-First tagged release, with static binaries for Linux, macOS and Windows
-on Intel and ARM.
+Static binaries for Linux, macOS and Windows on Intel and ARM.
 https://github.com/sappsys/RSTS-E-V7.2-Lookalike/releases/tag/V7.2-10
 
 Build
