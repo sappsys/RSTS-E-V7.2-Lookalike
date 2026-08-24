@@ -84,6 +84,25 @@ func TestMultiLineDefDoesNotRunInline(t *testing.T) {
 	}
 }
 
+func TestForwardDef(t *testing.T) {
+	out := strings.TrimSpace(runProgram(t, `10 PRINT FNA(3)
+20 DEF FNA(X)=X+1
+30 END
+`))
+	if strings.TrimSpace(out) != "4" && !strings.Contains(out, "4") {
+		t.Fatalf("single-line forward DEF: %q", out)
+	}
+	out = strings.TrimSpace(runProgram(t, `10 PRINT FNB(3)
+20 DEF FNB(X)
+30 FNB = X+1
+40 FNEND
+50 END
+`))
+	if !strings.Contains(out, "4") {
+		t.Fatalf("multi-line forward DEF: %q", out)
+	}
+}
+
 func TestMultiLineDefErrors(t *testing.T) {
 	for _, src := range []string{
 		"10 FNEND\n20 END\n",

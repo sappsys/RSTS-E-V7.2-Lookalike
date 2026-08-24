@@ -1,6 +1,9 @@
 package rsts
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 type expr interface{ exprNode() }
 
@@ -164,6 +167,7 @@ type stmt struct {
 	recSize   expr
 	hasRec    bool
 	record    expr
+	channels  []expr // CLOSE 1,2,3
 	resumeNxt bool
 	fromName  string
 	toName    string
@@ -931,7 +935,10 @@ func (p *parser) parseDim() (stmt, error) {
 			return stmt{}, err
 		}
 		item.channel = ch
-		if item.channel != nil && strings.HasSuffix(item.name, "$") && p.acceptOp("=") {
+		// Virtual arrays need =len. Core string arrays on DECUS listings
+		// use the same syntax (DIM C$(13)=12,Z(13)); we must consume it
+		// or the rest of the DIM list is dropped.
+		if strings.HasSuffix(item.name, "$") && p.acceptOp("=") {
 			ln, err := p.parseExpr()
 			if err != nil {
 				return stmt{}, err
@@ -977,33 +984,71 @@ func (p *parser) parseData() (stmt, error) {
 		return stmt{}, err
 	}
 	s := stmt{kind: stData}
+	if p.atStop() {
+		return s, nil
+	}
 	for {
-		t := p.tok()
-		switch {
-		case t.kind == tokString:
-			s.data = append(s.data, value{isStr: true, str: t.text})
-			p.i++
-		case t.kind == tokNumber:
-			s.data = append(s.data, value{num: t.num})
-			p.i++
-		case t.kind == tokOp && t.text == "-":
-			p.i++
-			if p.tok().kind != tokNumber {
-				return stmt{}, basicErr("Syntax error")
-			}
-			s.data = append(s.data, value{num: -p.tok().num})
-			p.i++
-		case t.kind == tokIdent:
-			s.data = append(s.data, value{isStr: true, str: t.text})
-			p.i++
-		default:
-			return s, nil
-		}
+		s.data = append(s.data, p.parseDataItem())
 		if !p.acceptKind(tokComma) {
 			break
 		}
 	}
 	return s, nil
+}
+
+// parseDataItem is one DATA field. Empty fields (DATA 1,,3) are 0.
+// Unquoted text is kept as a string, so T- in COSAP is "T-" not T minus.
+func (p *parser) parseDataItem() value {
+	if p.atStop() || p.tok().kind == tokComma {
+		return value{}
+	}
+	if p.tok().kind == tokString {
+		v := p.tok().text
+		p.i++
+		return value{isStr: true, str: v}
+	}
+	save := p.i
+	sign := 1.0
+	if p.tok().kind == tokOp && (p.tok().text == "+" || p.tok().text == "-") && p.peek().kind == tokNumber {
+		if p.tok().text == "-" {
+			sign = -1
+		}
+		p.i++
+	}
+	if p.tok().kind == tokNumber {
+		v := sign * p.tok().num
+		p.i++
+		if p.atStop() || p.tok().kind == tokComma {
+			return value{num: v}
+		}
+		p.i = save
+	}
+	var b strings.Builder
+	for !p.atStop() && p.tok().kind != tokComma {
+		b.WriteString(dataTokenText(p.tok()))
+		p.i++
+	}
+	return value{isStr: true, str: b.String()}
+}
+
+func dataTokenText(t token) string {
+	switch t.kind {
+	case tokNumber:
+		if t.num == float64(int64(t.num)) {
+			return strconv.FormatInt(int64(t.num), 10)
+		}
+		return strconv.FormatFloat(t.num, 'g', -1, 64)
+	case tokLParen:
+		return "("
+	case tokRParen:
+		return ")"
+	case tokHash:
+		return "#"
+	case tokSemi:
+		return ";"
+	default:
+		return t.text
+	}
 }
 
 func (p *parser) parseRestore() (stmt, error) {
@@ -1132,15 +1177,25 @@ func (p *parser) parseClose() (stmt, error) {
 		return stmt{}, err
 	}
 	p.acceptKw("FILE")
-	p.acceptKind(tokHash)
 	s := stmt{kind: stClose}
-	if !p.atStop() {
+	if p.atStop() {
+		return s, nil
+	}
+	p.acceptKind(tokHash)
+	ch, err := p.parseExpr()
+	if err != nil {
+		return stmt{}, err
+	}
+	s.channel = ch
+	s.hasChan = true
+	s.channels = []expr{ch}
+	for p.acceptKind(tokComma) {
+		p.acceptKind(tokHash)
 		ch, err := p.parseExpr()
 		if err != nil {
 			return stmt{}, err
 		}
-		s.channel = ch
-		s.hasChan = true
+		s.channels = append(s.channels, ch)
 	}
 	return s, nil
 }
@@ -1919,14 +1974,46 @@ func (p *parser) parseMatList(kind string) (stmt, error) {
 		return stmt{}, err
 	}
 	s.matNames = []string{name}
+	if p.acceptKind(tokLParen) {
+		bounds, err := p.parseMatBounds()
+		if err != nil {
+			return stmt{}, err
+		}
+		s.matBounds = bounds
+		s.matDest = name
+	}
 	for p.acceptKind(tokComma) {
 		name, err := p.identName()
 		if err != nil {
 			return stmt{}, err
 		}
 		s.matNames = append(s.matNames, name)
+		if p.acceptKind(tokLParen) {
+			if _, err := p.parseMatBounds(); err != nil {
+				return stmt{}, err
+			}
+		}
 	}
 	return s, nil
+}
+
+func (p *parser) parseMatBounds() ([]expr, error) {
+	b, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	bounds := []expr{b}
+	for p.acceptKind(tokComma) {
+		b, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		bounds = append(bounds, b)
+	}
+	if err := p.expectKind(tokRParen); err != nil {
+		return nil, err
+	}
+	return bounds, nil
 }
 
 func (p *parser) parseMatPrint() (stmt, error) {
@@ -1981,8 +2068,25 @@ func (p *parser) parseChain() (stmt, error) {
 			return stmt{}, err
 		}
 		s.expr = line
+	} else if p.chainLineOK() {
+		line, err := p.parseExpr()
+		if err != nil {
+			return stmt{}, err
+		}
+		s.expr = line
 	}
 	return s, nil
+}
+
+func (p *parser) chainLineOK() bool {
+	if p.atStop() || p.modifierStart() {
+		return false
+	}
+	t := p.tok()
+	if t.kind == tokKeyword {
+		return false
+	}
+	return t.kind == tokNumber || t.kind == tokIdent || t.kind == tokLParen
 }
 
 func (p *parser) parseSleep() (stmt, error) {

@@ -86,7 +86,7 @@ Options:
 | `--no-console` | Telnet and serial only |
 | `--no-telnet` | Console and serial only |
 | `--no-update` | Do not check GitHub for a newer binary |
-| `--version` | Print the release and CPU, e.g. `RSTS V7.2-15  (PDP-11/70)` |
+| `--version` | Print the release and CPU, e.g. `RSTS V7.2-16  (PDP-11/70)` |
 
 `config.toml` lists every setting. Commented lines are defaults, or options that are not in use. Uncomment a line to override (`--disk`, `--port`, `--guest`, `--login`, `--no-console`, `--no-telnet` still win).
 
@@ -158,7 +158,7 @@ HELLO
 Account or Name: GUEST
 Password:
 
-RSTS V7.2-15  Job 1  KB0  17-Aug-26  7:23 PM
+RSTS V7.2-16  Job 1  KB0  17-Aug-26  7:23 PM
 User:  100,100
 
 Ready
@@ -518,7 +518,7 @@ Non-owners cannot `OLD`, `TYPE`, or `LIST` a compiled file. They may `RUN` a pub
 
 This is **BASIC-PLUS** (the V7 interpreter language), not BASIC-PLUS-2. `HELP LANG` and `HELP FN` are the dialect that actually runs.
 
-Statements: `LET`, `PRINT`, `INPUT`, `LINE INPUT`, `PRINT USING`, `GOTO`, `GOSUB`, `RETURN`, `ON … GOTO/GOSUB`, `IF … THEN … ELSE`, `IF cond GOTO/GOSUB`, `IF END #n THEN`, `FOR/NEXT`, `WHILE/NEXT`, `UNTIL/NEXT`, `DIM`, `DIM #n` (virtual arrays), `DATA`, `READ`, `RESTORE` / `RESTORE n`, `CHANGE`, `MAT` (including `ZER(n,m)` redim), `MAP`, `OPEN` / `PRINT#` / `INPUT#`, `GET` / `PUT` / `UNLOCK`, `FIELD`, `LSET` / `RSET`, `CLOSE`, `RANDOMIZE`, `DEF FNx = …`, `ON ERROR GOTO`, `RESUME`, `CHAIN`, `COMMON`, `SLEEP`, `WAIT`, `SCALE`, `NAME`, `KILL`, `EXTEND` / `NOEXTEND`, `MID$(A$,i,n)=B$`, `END`, `STOP`, `REM` (or `!`).
+Statements: `LET`, `PRINT`, `INPUT`, `LINE INPUT`, `PRINT USING`, `GOTO`, `GOSUB`, `RETURN`, `ON … GOTO/GOSUB`, `IF … THEN … ELSE`, `IF cond GOTO/GOSUB`, `IF END #n THEN`, `FOR/NEXT`, `WHILE/NEXT`, `UNTIL/NEXT`, `DIM`, `DIM #n` (virtual arrays; may precede OPEN), `DATA`, `READ`, `RESTORE` / `RESTORE n`, `CHANGE`, `MAT` (including `ZER(n,m)` redim), `MAP`, `OPEN` / `PRINT#` / `INPUT#`, `GET` / `PUT` / `UNLOCK`, `FIELD`, `LSET` / `RSET`, `CLOSE`, `RANDOMIZE`, `DEF FNx = …`, `ON ERROR GOTO`, `RESUME`, `CHAIN`, `COMMON`, `SLEEP`, `WAIT`, `SCALE`, `NAME`, `KILL`, `EXTEND` / `NOEXTEND`, `MID$(A$,i,n)=B$`, `END`, `STOP`, `REM` (or `!`).
 
 Modifiers (rightmost is outermost): `IF`, `UNLESS`, `WHILE`, `UNTIL`, `FOR`. Several statements on one line are separated by `\`. Integer divide is also `\` inside an expression. Relational true is **-1**, false is **0**. Types: `$` string, `%` integer.
 
@@ -530,9 +530,9 @@ String arithmetic is exact to any length, which is how money was kept before any
 
 `RIGHT$(s,n)` is from character *n* to the end (BASIC-PLUS, not last-*n*).
 
-`SYS(CHR$(n)+…)`: 1=system name, 2=PPN, 3=job, 4=program, 5=date, 6=FIP (0/-21 binary PPN, 1=name, 2=job, 3=KB, 5=date, 6=pack ID, 9=ident, -1 hangup, -3=UU.TB1, -5 assign, -6 deassign, -12=UU.TB2, -10=UU.TRM, -14 disable logins, -16 send, -17 lookup, -7=Ctrl-C trap; other subcodes return zeros), 7=time, 9=pack SY.
+`SYS(CHR$(n)+…)`: 1=system name, 2=PPN, 3=job, 4=program, 5=date, 6=FIP (0/-21 binary PPN, 1=name, 2=job, 3=KB, 5=date, 6=pack ID, 9=ident, -1 hangup, -3=UU.TB1, -5 assign, -6 deassign, -12=UU.TB2, -10=UU.TRM, -14 disable logins, -16 send, -17 lookup, -7=Ctrl-C trap; other subcodes return zeros), 7=read core common, 8=write core common (`SYS(CHR$(8%)+s$)`), 9=pack SY.
 
-`CHAIN filespec [LINE n]` loads and runs another program. `COMMON A, B$(n)` is a positional block that survives `CHAIN`. `SLEEP n` waits n seconds (Ctrl-C aborts). `WAIT n` sets the timeout for the next `INPUT` or `GET` of a keyboard/PK (error 15). `WAIT 0` polls. `CONT` at Ready resumes after `STOP` unless the program was edited. `SYS(CHR$(6%)+CHR$(-7%)+CHR$(1%))` lets `ON ERROR` catch Ctrl-C as error 28.
+`CHAIN filespec [LINE] n` loads and runs another program (`LINE` is optional: `CHAIN A$ 100`). `COMMON A, B$(n)` is a positional block that survives `CHAIN`. `SLEEP n` waits n seconds (Ctrl-C aborts). `WAIT n` sets the timeout for the next `INPUT` or `GET` of a keyboard/PK (error 15). `WAIT 0` polls. `CONT` at Ready resumes after `STOP` unless the program was edited. `SYS(CHR$(6%)+CHR$(-7%)+CHR$(1%))` lets `ON ERROR` catch Ctrl-C as error 28.
 
 `OPEN` accepts `MODE n`, `CLUSTERSIZE n` and `FILESIZE n` as well as `RECORDSIZE`. `FILESIZE` allocates that many 512-byte blocks; `CLUSTERSIZE` is what DIR and pack usage count. `MODE` bits: 1 update, 2 append, 8 wait if in use, 16 exclusive locked-open, 32 contiguous, 64 tentative, 128 no supersede (error 16), 256 read regardless of protection. `GET` of a shared record interlocks the block until `UNLOCK`, the next `GET`/`PUT`, or `CLOSE` (error 19 if another job holds it). Sequential `INPUT #` of a shared disk file interlocks the same way. `RESTORE n` rereads `DATA` starting at that line.
 
@@ -540,7 +540,7 @@ String arithmetic is exact to any length, which is how money was kept before any
 
 Ctrl-O discards output until the next Ctrl-O. Ctrl-R redisplays the input line.
 
-Virtual arrays: `OPEN "FILE.DAT" AS FILE 1` then `DIM #1, A%(100)` or `DIM #1, A$(50)=20`. `%` elements are 2 bytes, floating 4, strings default 16. `MAT A = ZER(n,m)` redimensions.
+Virtual arrays: `OPEN "FILE.DAT" AS FILE 1` then `DIM #1, A%(100)` or `DIM #1, A$(50)=20`. `%` elements are 2 bytes, floating 4, strings default 16. `MAT A = ZER(n,m)` and `MAT READ A(n,m)` redimension.
 
 `NAME "OLD" AS "NEW"` and `KILL "FILE"` are BASIC statements as well as keyboard commands.
 

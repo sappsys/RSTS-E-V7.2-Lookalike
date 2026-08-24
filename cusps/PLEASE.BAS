@@ -9,7 +9,7 @@
 90 X$=SYS(CHR$(6%)+CHR$(-27%)+"S"+ARG$)
 100 PRINT X$;
 110 END
-200 IF CVT$%(SYS(CHR$(8%)))=0 THEN IF CVT$%(SYS(CHR$(6%)+CHR$(-8%)))<>0 THEN PRINT "?Protection violation" \ END
+200 IF CVT$%(SYS(CHR$(6%)+CHR$(8%)))=0 THEN IF CVT$%(SYS(CHR$(6%)+CHR$(-8%)))<>0 THEN PRINT "?Protection violation" \ END
 210 PRINT " PLEASE  operator queue"
 220 D$=SYS(CHR$(6%)+CHR$(-26%)) \ DP%=1% \ NQ%=0%
 230 GOSUB 9300
@@ -23,7 +23,7 @@
 295 NQ%=-1% \ GOTO 230
 300 IF NQ%=0% THEN PRINT "%Queue empty"
 310 END
-400 IF CVT$%(SYS(CHR$(8%)))=0 THEN IF CVT$%(SYS(CHR$(6%)+CHR$(-8%)))<>0 THEN PRINT "?Protection violation" \ END
+400 IF CVT$%(SYS(CHR$(6%)+CHR$(8%)))=0 THEN IF CVT$%(SYS(CHR$(6%)+CHR$(-8%)))<>0 THEN PRINT "?Protection violation" \ END
 410 IF ARG$="" THEN PRINT "?PLEASE/RE job message" \ END
 420 X$=SYS(CHR$(6%)+CHR$(-27%)+"R"+ARG$)
 430 PRINT X$;

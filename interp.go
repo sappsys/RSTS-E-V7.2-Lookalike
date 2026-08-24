@@ -163,6 +163,8 @@ type Machine struct {
 	errLine     int
 	resumeLine  int
 	inHandler   bool
+	trapErr     error
+	coreCommon  string
 	cpuStart    time.Time
 	connectAt   time.Time
 	cpuNanos    atomic.Int64
@@ -233,6 +235,7 @@ func (m *Machine) resetRuntime() {
 	m.errLine = 0
 	m.resumeLine = 0
 	m.inHandler = false
+	m.trapErr = nil
 	m.maps = map[string]*mapArea{}
 	m.currentMap = ""
 	m.paused = nil
@@ -524,6 +527,15 @@ func unfoldBasicSource(text string) string {
 		piece := strings.TrimLeft(raw, " \t")
 		if strings.HasSuffix(cur, "&") {
 			cur = strings.TrimRight(strings.TrimSuffix(cur, "&"), " \t")
+		}
+		// DECUS listings wrap at a newline with no space: "IF B > F" then
+		// "THEN PRINT" must not become FTHEN.
+		if cur != "" && piece != "" {
+			last := cur[len(cur)-1]
+			first := piece[0]
+			if last != ' ' && last != '\t' && last != ':' && first != '\\' && first != ':' {
+				cur += " "
+			}
 		}
 		cur += piece
 		if strings.HasSuffix(cur, "&") {
@@ -868,6 +880,24 @@ func (m *Machine) execCore(s stmt) (jump, error) {
 				}
 				bounds[i] = int(n)
 			}
+			if a.channel != nil {
+				ch, err := m.evalNum(a.channel)
+				if err != nil {
+					return jump{}, err
+				}
+				strLen := 0
+				if a.strLen != nil {
+					n, err := m.evalNum(a.strLen)
+					if err != nil {
+						return jump{}, err
+					}
+					strLen = int(n)
+				}
+				if err := m.dimVirtArray(a.name, bounds, int(ch), strLen); err != nil {
+					return jump{}, err
+				}
+				continue
+			}
 			if err := m.dimArray(a.name, bounds); err != nil {
 				return jump{}, err
 			}
@@ -907,20 +937,26 @@ func (m *Machine) execCore(s stmt) (jump, error) {
 	case stOpen:
 		return jump{}, m.doOpen(s)
 	case stClose:
-		if !s.hasChan {
+		if !s.hasChan && len(s.channels) == 0 {
 			m.CloseAllFiles()
 			return jump{}, nil
 		}
-		ch, err := m.evalNum(s.channel)
-		if err != nil {
-			return jump{}, err
+		chans := s.channels
+		if len(chans) == 0 && s.hasChan {
+			chans = []expr{s.channel}
 		}
-		n := int(ch)
-		if f := m.Files[n]; f != nil {
-			m.unlockChan(f)
-			closeChanFile(f)
+		for _, chx := range chans {
+			ch, err := m.evalNum(chx)
+			if err != nil {
+				return jump{}, err
+			}
+			n := int(ch)
+			if f := m.Files[n]; f != nil {
+				m.unlockChan(f)
+				closeChanFile(f)
+			}
+			delete(m.Files, n)
 		}
-		delete(m.Files, n)
 		return jump{}, nil
 	case stRandomize:
 		if s.hasSeed {
@@ -959,8 +995,7 @@ func (m *Machine) execCore(s stmt) (jump, error) {
 		if err != nil {
 			return jump{}, err
 		}
-		m.onErrorLine = int(n)
-		return jump{}, nil
+		return jump{}, m.setOnError(int(n))
 	case stResume:
 		return m.doResume(s)
 	case stChange:
@@ -1126,6 +1161,11 @@ func (m *Machine) doLineInput(s stmt) error {
 		raw, err = m.fileReadLine(int(ch))
 	} else {
 		raw, err = m.readInput("")
+		if err == nil {
+			// Keyboard INPUT LINE keeps CR/LF; COSAP and other DECUS
+			// programs INSTR for CHR$(13)+CHR$(10) and strip them.
+			raw = strings.TrimRight(raw, "\r\n") + "\r\n"
+		}
 	}
 	if err != nil {
 		return err
@@ -1161,7 +1201,7 @@ func (m *Machine) doOpen(s stmt) error {
 	err = m.IO.Open(m, int(ch), path, s.mode)
 	m.openModeN = 0
 	if err != nil {
-		return err
+		return m.wrapDiskIO(err)
 	}
 	f := m.Files[int(ch)]
 	if f == nil {
@@ -1719,7 +1759,7 @@ func (m *Machine) call(name string, args []value) (value, error) {
 		}
 		return numValue(float64(s[0])), nil
 	case "VAL":
-		s := strings.TrimSpace(args_(0))
+		s := strings.TrimSpace(strings.ReplaceAll(args_(0), "\x00", " "))
 		if s == "" {
 			return numValue(0), nil
 		}
@@ -2178,12 +2218,10 @@ func (m *Machine) dimArray(name string, bounds []int) error {
 
 func (m *Machine) dimVirtArray(name string, bounds []int, channel, strLen int) error {
 	if channel < 1 {
-		return m.err("I/O error")
+		return m.err("Illegal I/O channel")
 	}
-	f := m.Files[channel]
-	if f == nil || f.file == nil {
-		return m.err("I/O error")
-	}
+	// DIM #n only declares the layout. Digital lets it precede OPEN;
+	// using an element before the file is open is error 45.
 	for _, b := range bounds {
 		if b < 0 {
 			return m.err("Subscript out of range")
@@ -2285,16 +2323,31 @@ func (m *Machine) setArray(name string, idxs []int, v value) error {
 	return nil
 }
 
-func (m *Machine) virtGet(info *arrayInfo, off int) (value, error) {
+func (m *Machine) virtFile(info *arrayInfo) (*chanFile, error) {
 	f := m.Files[info.virtChan]
-	if f == nil || f.file == nil {
-		return value{}, m.err("I/O error")
+	if f == nil {
+		return nil, m.err("Virtual array not yet open")
+	}
+	if f.file == nil {
+		return nil, m.err("Virtual array not on disk")
+	}
+	return f, nil
+}
+
+func (m *Machine) virtGet(info *arrayInfo, off int) (value, error) {
+	f, err := m.virtFile(info)
+	if err != nil {
+		return value{}, err
 	}
 	buf := make([]byte, info.elemSize)
 	n, err := f.file.ReadAt(buf, int64(info.virtBase+off*info.elemSize))
 	if n < info.elemSize {
+		fill := byte(0)
+		if info.isStr {
+			fill = ' '
+		}
 		for i := n; i < info.elemSize; i++ {
-			buf[i] = 0
+			buf[i] = fill
 		}
 	}
 	if err != nil && err != io.EOF && n == 0 {
@@ -2302,6 +2355,11 @@ func (m *Machine) virtGet(info *arrayInfo, off int) (value, error) {
 	}
 	switch {
 	case info.isStr:
+		for i := range buf {
+			if buf[i] == 0 {
+				buf[i] = ' '
+			}
+		}
 		return strValue(string(buf)), nil
 	case info.isInt:
 		return numValue(cvtDollarPercent(string(buf))), nil
@@ -2311,9 +2369,9 @@ func (m *Machine) virtGet(info *arrayInfo, off int) (value, error) {
 }
 
 func (m *Machine) virtSet(info *arrayInfo, off int, v value) error {
-	f := m.Files[info.virtChan]
-	if f == nil || f.file == nil {
-		return m.err("I/O error")
+	f, err := m.virtFile(info)
+	if err != nil {
+		return err
 	}
 	var buf []byte
 	switch {
@@ -2345,31 +2403,43 @@ func (m *Machine) virtSet(info *arrayInfo, off int, v value) error {
 		}
 		buf = []byte(cvtFDollar(n))
 	}
-	_, err := f.file.WriteAt(buf, int64(info.virtBase+off*info.elemSize))
+	_, err = f.file.WriteAt(buf, int64(info.virtBase+off*info.elemSize))
 	if err != nil {
 		return m.err("I/O error")
 	}
 	return nil
 }
 
+func (m *Machine) wrapDiskIO(err error) error {
+	if err == nil {
+		return nil
+	}
+	var be *BasicError
+	if errors.As(err, &be) {
+		return err
+	}
+	var fe *FSError
+	if errors.As(err, &fe) {
+		return m.err(fe.Msg)
+	}
+	if os.IsNotExist(err) {
+		return m.err("Can't find file or account")
+	}
+	return m.err("I/O error")
+}
+
 func (m *Machine) doKillPath(path string) error {
 	if m.IO.Delete == nil {
 		return m.err("I/O error")
 	}
-	if err := m.IO.Delete(path); err != nil {
-		return m.err(strings.TrimPrefix(err.Error(), "?"))
-	}
-	return nil
+	return m.wrapDiskIO(m.IO.Delete(path))
 }
 
 func (m *Machine) doNamePath(old, new string) error {
 	if m.IO.Rename == nil {
 		return m.err("I/O error")
 	}
-	if err := m.IO.Rename(old, new); err != nil {
-		return m.err(strings.TrimPrefix(err.Error(), "?"))
-	}
-	return nil
+	return m.wrapDiskIO(m.IO.Rename(old, new))
 }
 
 func (m *Machine) fileWrite(ch int, text string) error {

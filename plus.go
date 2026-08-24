@@ -10,6 +10,9 @@ func (m *Machine) trap(err error) (jump, bool) {
 	if err == nil || errors.Is(err, ErrInterrupt) || m.onErrorLine == 0 || m.inHandler {
 		return jump{}, false
 	}
+	if _, ok := err.(*BasicError); !ok {
+		return jump{}, false
+	}
 	m.errNum = errorCode(err)
 	m.errLine = m.CurrentLine
 	if be, ok := err.(*BasicError); ok && be.Line != 0 {
@@ -17,7 +20,27 @@ func (m *Machine) trap(err error) (jump, bool) {
 	}
 	m.resumeLine = m.CurrentLine
 	m.inHandler = true
+	m.trapErr = err
 	return jump{kind: jumpGoto, line: m.onErrorLine}, true
+}
+
+// setOnError is ON ERROR GOTO n. n=0 disables trapping. If that happens
+// while a handler is running (no RESUME yet), the trapped error is
+// fatal again, as on V7.2 — STAT11 does ON ERROR GOTO 0 for any error
+// it does not handle, rather than falling through into the Ctrl/C
+// GOSUB at 10000.
+func (m *Machine) setOnError(n int) error {
+	m.onErrorLine = n
+	if n == 0 && m.inHandler {
+		m.inHandler = false
+		err := m.trapErr
+		m.trapErr = nil
+		if err == nil {
+			err = m.err("Fatal system I/O failure")
+		}
+		return err
+	}
+	return nil
 }
 
 func (m *Machine) doResume(s stmt) (jump, error) {

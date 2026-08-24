@@ -10,6 +10,38 @@ The emulator identifies itself with whichever it is built from:
 SYS(CHR$(1)) and the login banner both report it.
 
 
+V7.2-16   24-Aug-2026
+---------------------
+
+https://github.com/sappsys/RSTS-E-V7.2-Lookalike/releases/tag/V7.2-16
+
+  DIM #n declares a virtual array and may come before OPEN, as on V7.2.
+  Using an element before the file is open is error 45 (Virtual array
+  not yet open). SUN.BAS and other COSAP programs DIM # then OPEN.
+  Keyboard INPUT LINE keeps CR/LF in the string, as BASIC-PLUS does.
+  ON ERROR GOTO 0 inside a handler re-raises the trapped error (STAT11
+  STEPWI). SYS(CHR$(7%)) / SYS(CHR$(8%)+s$) are core common, so CHAIN
+  between STATCM and STEPWI can pass the data file name.
+  DIM A$(n)=len is accepted on core arrays (DECUS listings); length is
+  for the DIM list, strings stay dynamic. Unread virtual strings are
+  spaces, not NULs. MAT B = Q * Y treats a 1D Y as a column vector.
+  NAME/KILL of a missing file is ?Can't find file or account, not a
+  raw OS error. OPEN/NAME/KILL errors that are not already BASIC errors
+  (including protection) are wrapped so ON ERROR sees them.
+  DEF FNx is visible for the whole program, including calls that appear
+  before the DEF line (SYSELF).   CLOSE 1,2,3 closes every listed channel
+  and the rest of the line still runs, so CLOSE 1,2:STOP does not fall
+  into the next subroutine. CHAIN A$ 100 and CHAIN N$S0 are CHAIN with a
+  line number; LINE is optional. $ and % end a name, so N$S0 is N$ then
+  S0 (CVT$F and other built-ins that put $ amid letters stay one token).
+  Empty DATA fields are 0 (DATA 1,,3). Unquoted DATA keeps hyphens (T-).
+  MAT READ A(n) / MAT READ M(n,n) redimensions, then reads.
+  A wrapped continuation line gets a space, so IF B > F / THEN is not FTHEN.
+  Guest [100,100] picked up more DECUS RSTS-11 BASIC-PLUS that compiles
+  (DICE and others). TestRunAllGuestPrograms RUNs every guest program
+  with canned answers; that suite is run twice.
+
+
 V7.2-15   24-Aug-2026
 ---------------------
 

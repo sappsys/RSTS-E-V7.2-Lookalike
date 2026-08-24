@@ -40,7 +40,7 @@ func TestCompileAndPrivilege(t *testing.T) {
 	}
 
 	sh.Dispatch("NEW FOO")
-	sh.Dispatch("10 PRINT CVT$%(SYS(CHR$(8%)))")
+	sh.Dispatch("10 PRINT CVT$%(SYS(CHR$(6%)+CHR$(8%)))")
 	sh.Dispatch("20 END")
 	if err := sh.cmdCompile("FOO<232>"); err == nil {
 		t.Fatal("guest should not set privilege bit")
@@ -105,7 +105,7 @@ func TestCompileAndPrivilege(t *testing.T) {
 	sh.cmdBye("")
 	sh.Login("SYSTEM", "SYSTEM")
 	sh.Dispatch("NEW PAYROL")
-	sh.Dispatch("10 PRINT CVT$%(SYS(CHR$(8%)))")
+	sh.Dispatch("10 PRINT CVT$%(SYS(CHR$(6%)+CHR$(8%)))")
 	sh.Dispatch("20 END")
 	if err := sh.cmdCompile("PAYROL<232>"); err != nil {
 		t.Fatal(err)

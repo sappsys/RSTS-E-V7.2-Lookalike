@@ -142,6 +142,8 @@ const (
 	matZerRedim
 	matConRedim
 	matIdnRedim
+	matReadRedim
+	matInputRedim
 )
 
 type pcodeLine struct {

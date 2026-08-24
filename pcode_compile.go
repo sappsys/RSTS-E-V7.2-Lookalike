@@ -468,12 +468,12 @@ func (c *compiler) core(s stmt) error {
 					return err
 				}
 			}
-			if a.strLen != nil {
-				if err := c.expr(a.strLen); err != nil {
-					return err
-				}
-			}
 			if a.channel != nil {
+				if a.strLen != nil {
+					if err := c.expr(a.strLen); err != nil {
+						return err
+					}
+				}
 				c.emit(opDimVirt)
 				c.emitU16(c.intern(a.name))
 				c.emitU8(byte(len(a.bounds)))
@@ -563,15 +563,21 @@ func (c *compiler) core(s stmt) error {
 		}
 		return nil
 	case stClose:
-		if s.hasChan {
-			if err := c.expr(s.channel); err != nil {
+		if !s.hasChan && len(s.channels) == 0 {
+			c.emit(opClose)
+			c.emitU8(0)
+			return nil
+		}
+		chans := s.channels
+		if len(chans) == 0 && s.hasChan {
+			chans = []expr{s.channel}
+		}
+		for _, ch := range chans {
+			if err := c.expr(ch); err != nil {
 				return err
 			}
 			c.emit(opClose)
 			c.emitU8(1)
-		} else {
-			c.emit(opClose)
-			c.emitU8(0)
 		}
 		return nil
 	case stRandomize:
@@ -628,7 +634,9 @@ func (c *compiler) core(s stmt) error {
 		}
 		body := c.holeU32()
 		skip := c.emitJump(opJump)
-		c.patchU32(body, uint32(len(c.img.Code)))
+		bodyIP := len(c.img.Code)
+		c.patchU32(body, uint32(bodyIP))
+		c.img.Fns = append(c.img.Fns, pcodeFn{Name: s.fnName, Params: s.params, IP: bodyIP})
 		c.defs = append(c.defs, openDef{name: s.fnName, skip: skip})
 		return nil
 	case stFnExit:
@@ -1049,8 +1057,14 @@ func (c *compiler) mat(s stmt) error {
 	c.emit(opMat)
 	switch s.matKind {
 	case "READ":
-		c.emitU8(matRead)
-		c.emitMatNames(s.matNames)
+		if len(s.matBounds) > 0 {
+			c.emitU8(matReadRedim)
+			c.emitU16(c.intern(s.matNames[0]))
+			c.emitU8(byte(len(s.matBounds)))
+		} else {
+			c.emitU8(matRead)
+			c.emitMatNames(s.matNames)
+		}
 	case "PRINT":
 		c.emitU8(matPrint)
 		tr := byte(0)
@@ -1062,8 +1076,14 @@ func (c *compiler) mat(s stmt) error {
 		c.emitU8(tr)
 		c.emitMatNames(s.matNames)
 	case "INPUT":
-		c.emitU8(matInput)
-		c.emitMatNames(s.matNames)
+		if len(s.matBounds) > 0 {
+			c.emitU8(matInputRedim)
+			c.emitU16(c.intern(s.matNames[0]))
+			c.emitU8(byte(len(s.matBounds)))
+		} else {
+			c.emitU8(matInput)
+			c.emitMatNames(s.matNames)
+		}
 	case "ZER":
 		if len(s.matBounds) > 0 {
 			c.emitU8(matZerRedim)
@@ -1306,11 +1326,13 @@ func (c *compiler) fnResult(name string) {
 
 func (c *compiler) emitFuncs() error {
 	for _, fn := range c.fns {
-		c.patchU32(fn.patch, uint32(len(c.img.Code)))
+		ip := len(c.img.Code)
+		c.patchU32(fn.patch, uint32(ip))
 		if err := c.expr(fn.body); err != nil {
 			return err
 		}
 		c.emit(opFnReturn)
+		c.img.Fns = append(c.img.Fns, pcodeFn{Name: fn.name, Params: fn.params, IP: ip})
 	}
 	return nil
 }

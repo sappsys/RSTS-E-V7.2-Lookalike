@@ -50,6 +50,40 @@ func TestOnError(t *testing.T) {
 	}
 }
 
+func TestOnErrorGotoZeroReraises(t *testing.T) {
+	c := &capture{}
+	m := NewMachine(IO{Write: c.write, Read: c.read})
+	src := `10 ON ERROR GOTO 30
+20 PRINT 1/0
+30 ON ERROR GOTO 0
+40 PRINT "NO"
+50 END
+`
+	if err := m.LoadSource(src, "OE0"); err != nil {
+		t.Fatal(err)
+	}
+	err := m.RunProgram()
+	if err == nil {
+		t.Fatal("expected the original error to be re-raised")
+	}
+	if strings.Contains(c.out.String(), "NO") {
+		t.Fatalf("fell through after ON ERROR GOTO 0: %q", c.out.String())
+	}
+	if !strings.Contains(err.Error(), "Floating point") {
+		t.Fatalf("want original error, got %v", err)
+	}
+	if be, ok := err.(*BasicError); ok && be.Line != 20 && be.Line != 30 {
+		t.Fatalf("line: %d", be.Line)
+	}
+}
+
+func TestCoreCommonSys78(t *testing.T) {
+	out := runProgram(t, "10 A$=SYS(CHR$(8%)+\"HELLO WORLD\")\n20 PRINT LEFT(SYS(CHR$(7%)),11)\n30 END\n")
+	if strings.TrimSpace(out) != "HELLO WORLD" {
+		t.Fatalf("core common: %q", out)
+	}
+}
+
 func TestModifiers(t *testing.T) {
 	out := runProgram(t, "10 PRINT I IF I<>2 FOR I=1 TO 3\n20 PRINT \"X\" UNLESS 1=1\n30 END\n")
 	got := strings.ReplaceAll(out, " ", "")
@@ -171,6 +205,47 @@ func TestMatAdd(t *testing.T) {
 	}
 }
 
+func TestDataEmptyItemsAndHyphen(t *testing.T) {
+	out := strings.TrimSpace(runProgram(t, "10 DATA 1,,3\n20 READ A,B,C\n30 PRINT A;B;C\n40 END\n"))
+	if out != "1 0 3" {
+		t.Fatalf("empty DATA: %q", out)
+	}
+	out = strings.TrimSpace(runProgram(t, "10 DATA T-\n20 READ A$\n30 PRINT A$\n40 END\n"))
+	if out != "T-" {
+		t.Fatalf("unquoted T-: %q", out)
+	}
+	src, err := os.ReadFile(filepath.Join("samples", "100,100", "CREATE.BAS"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kind, msg := smokeRun(string(src))
+	if kind == "error" && strings.Contains(msg, "Out of data") {
+		t.Fatalf("CREATE empty DATA fields: %s", msg)
+	}
+}
+
+func TestMatReadRedim(t *testing.T) {
+	out := strings.TrimSpace(runProgram(t, `10 READ N
+20 MAT READ M(N,N)
+30 DATA 2
+40 DATA 1,2,3,4
+50 PRINT M(1,1);M(2,2)
+60 END
+`))
+	if out != "1 4" {
+		t.Fatalf("MAT READ M(N,N): %q", out)
+	}
+	out = strings.TrimSpace(runProgram(t, `10 READ M
+20 MAT READ A(M)
+30 DATA 3,10,20,30
+40 PRINT A(1);A(3)
+50 END
+`))
+	if out != "10 30" {
+		t.Fatalf("MAT READ A(M): %q", out)
+	}
+}
+
 func TestMatFillAndScale(t *testing.T) {
 	out := strings.TrimSpace(runProgram(t, `10 DIM A(2,2), B(2,2)
 20 MAT A = CON
@@ -181,6 +256,30 @@ func TestMatFillAndScale(t *testing.T) {
 	want := "3 3\n 3 3"
 	if out != want {
 		t.Fatalf("mat scale: %q", out)
+	}
+}
+
+func TestMatMulMatrixTimesVector(t *testing.T) {
+	out := strings.TrimSpace(runProgram(t, `10 DIM P(2,2), Y(2), B(2)
+20 MAT P = IDN
+30 Y(1)=3 : Y(2)=4
+40 MAT B = P * Y
+50 PRINT B(1); B(2)
+60 END
+`))
+	if out != "3 4" {
+		t.Fatalf("MAT matrix*vector: %q", out)
+	}
+}
+
+func TestLinFitRuns(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("samples", "100,100", "LINFIT.BAS"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := runProgram(t, string(src))
+	if !strings.Contains(out, "COEFFICIENTS") {
+		t.Fatalf("LINFIT: %q", out)
 	}
 }
 

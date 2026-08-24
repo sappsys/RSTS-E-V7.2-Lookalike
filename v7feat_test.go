@@ -155,6 +155,107 @@ func TestVirtualArray(t *testing.T) {
 	}
 }
 
+func TestVirtualArrayDimBeforeOpen(t *testing.T) {
+	dir := t.TempDir()
+	c := &capture{}
+	m := NewMachine(IO{
+		Write: c.write,
+		Read:  c.read,
+		Open: func(m *Machine, ch int, path, mode string) error {
+			f, err := os.OpenFile(filepath.Join(dir, path), os.O_RDWR|os.O_CREATE, 0o644)
+			if err != nil {
+				return err
+			}
+			m.Files[ch] = &chanFile{file: f, mode: mode}
+			return nil
+		},
+	})
+	src := `10 DIM #1, A%(10)
+20 OPEN "VIRT.DAT" AS FILE 1
+30 A%(5%)=42
+40 PRINT A%(5%)
+50 CLOSE #1
+60 END
+`
+	if err := m.LoadSource(src, "VIRT2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RunProgram(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(c.out.String(), "42") {
+		t.Fatalf("dim before open: %q", c.out.String())
+	}
+
+	c2 := &capture{}
+	m2 := NewMachine(IO{Write: c2.write, Read: c2.read})
+	src2 := `10 ON ERROR GOTO 40
+20 DIM #1, A%(10)
+30 A%(1%)=1
+35 PRINT "NO"
+40 PRINT ERR
+50 END
+`
+	if err := m2.LoadSource(src2, "VIRT3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m2.RunProgram(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(c2.out.String()) != "45" {
+		t.Fatalf("error 45: %q", c2.out.String())
+	}
+}
+
+func TestDimCoreStringLength(t *testing.T) {
+	// DECUS EPHEM1/LOADS/GEOGRA: DIM C$(13)=12,Z(13),P$(15)=7
+	out := strings.TrimSpace(runProgram(t, `10 DIM C$(13)=12,Z(13),P$(15)=7
+20 P$(15)="OK"
+30 Z(13)=9
+40 PRINT P$(15); Z(13)
+50 END
+`))
+	if out != "OK 9" {
+		t.Fatalf("core DIM =len: %q", out)
+	}
+}
+
+func TestVirtualUnreadStringIsSpaces(t *testing.T) {
+	dir := t.TempDir()
+	c := &capture{}
+	m := NewMachine(IO{
+		Write: c.write,
+		Read:  c.read,
+		Open: func(m *Machine, ch int, path, mode string) error {
+			f, err := os.OpenFile(filepath.Join(dir, path), os.O_RDWR|os.O_CREATE, 0o644)
+			if err != nil {
+				return err
+			}
+			m.Files[ch] = &chanFile{file: f, mode: mode}
+			return nil
+		},
+	})
+	src := `10 OPEN "VIRT.DAT" AS FILE 1
+20 DIM #1, B$(2)=8
+30 PRINT LEN(B$(1%)); ASCII(B$(1%))
+40 PRINT VAL(B$(1%))
+50 END
+`
+	if err := m.LoadSource(src, "VSP"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RunProgram(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.TrimSpace(c.out.String())
+	if !strings.Contains(got, "8 32") {
+		t.Fatalf("unread virtual string should be spaces: %q", got)
+	}
+	if !strings.Contains(got, "0") {
+		t.Fatalf("VAL of spaces: %q", got)
+	}
+}
+
 func TestNameKillStatements(t *testing.T) {
 	dir := t.TempDir()
 	oldPath := filepath.Join(dir, "OLD.BAS")
@@ -192,6 +293,31 @@ func TestNameKillStatements(t *testing.T) {
 	}
 	if !strings.Contains(c.out.String(), "GONE") {
 		t.Fatalf("name/kill: %q", c.out.String())
+	}
+}
+
+func TestNameMissingIsBasicError(t *testing.T) {
+	dir := t.TempDir()
+	m := NewMachine(IO{
+		Rename: func(old, new string) error {
+			return os.Rename(filepath.Join(dir, old), filepath.Join(dir, new))
+		},
+	})
+	if err := m.LoadSource(`10 NAME "NOPE.DAT" AS "X.DAT"
+20 END
+`, "NM"); err != nil {
+		t.Fatal(err)
+	}
+	err := m.RunProgram()
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	es := err.Error()
+	if strings.Contains(es, "no such file") || strings.Contains(es, "errno") {
+		t.Fatalf("raw OS error leaked: %v", err)
+	}
+	if !strings.Contains(es, "Can't find file") && !strings.Contains(es, "I/O error") {
+		t.Fatalf("want BASIC file error, got %v", err)
 	}
 }
 

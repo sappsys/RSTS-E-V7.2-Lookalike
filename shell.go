@@ -23,9 +23,9 @@ import (
 // for its own releases, so a build reports the release it came from. Bump
 // Version and everything else follows.
 const (
-	Version       = "7.2-15"
-	SystemRelease = "V" + Version           // V7.2-15
-	SystemName    = "RSTS " + SystemRelease // RSTS V7.2-15
+	Version       = "7.2-16"
+	SystemRelease = "V" + Version           // V7.2-16
+	SystemName    = "RSTS " + SystemRelease // RSTS V7.2-16
 	SystemLong    = "RSTS/E " + SystemRelease
 )
 
@@ -195,10 +195,11 @@ resume a program after RENUM.
   FOR v=x WHILE cond / NEXT
   FOR v=x UNTIL cond / NEXT
   WHILE ... / NEXT   UNTIL ... / NEXT
-  DEF FNx = expr        one line
+  DEF FNx = expr        one line (calls may precede the DEF)
   DEF FNx(a,b) ... FNEND    many lines, FNEXIT returns early
-  DIM  DIM #n, A(m)[=len]  DATA  READ  RESTORE [n]  CHANGE  MAT
-  MAT READ/PRINT/INPUT  MAT C = A+B / A-B / A*B / (K)*A
+  DIM  DIM A$(n)[=len]  DIM #n, A(m)[=len]  (DIM # may precede OPEN)  DATA  READ  RESTORE [n]  CHANGE  MAT
+  MAT READ/PRINT/INPUT  MAT READ A(n,m) redims, then reads
+  MAT C = A+B / A-B / A*B / (K)*A
   MAT C = ZER / CON / IDN / TRN(A) / INV(A)
   MAT C = ZER(n,m) / CON(n,m) / IDN(n)   (optional redimension)
   OPEN ... [FOR INPUT/OUTPUT/APPEND] AS FILE #n [, RECORDSIZE n]
@@ -217,9 +218,9 @@ resume a program after RENUM.
                             GET/PUT of KB:/TT:/PK: with RECORDSIZE 1
                             is one character; WAIT times that GET out
   FIELD #n, n AS A$   LSET / RSET
-  CLOSE #n  RANDOMIZE  DEF FNx = ...
+  CLOSE #n [,n...]  RANDOMIZE  DEF FNx = ...
   ON ERROR GOTO n / 0   RESUME [NEXT | n]
-  CHAIN filespec [LINE n]   COMMON A, B$(n)   SLEEP seconds
+  CHAIN filespec [LINE] n   COMMON A, B$(n)   SLEEP seconds
   WAIT seconds          timeout on the next INPUT or GET of a
                             keyboard/PK (error 15). WAIT 0 polls.
   INPUT LINE            same as LINE INPUT
@@ -298,7 +299,7 @@ SYS(CHR$(n)+...): 1=system, 2=PPN, 3=job, 4=program, 5=date,
      -20=directory scan  -22=job  -23=pack  -36=copy/kill/rename
      -7=Ctrl-C trap (CHR$(1%) enable, CHR$(0%) disable)
      other FIP subcodes return zeros
-  7=time, 9=pack SY
+  7=core common (read)  8=core common (write SYS(CHR$(8%)+s$))  9=pack SY
 ERR and ERL are the last trapped error number and line.
 String arithmetic is exact to any length, which is how money was kept:
   SUM$(a$,b$)  DIF$(a$,b$)  PROD$(a$,b$)  QUO$(a$,b$)

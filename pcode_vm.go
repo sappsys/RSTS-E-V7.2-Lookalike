@@ -44,6 +44,9 @@ func (m *Machine) runImage(img *pcodeImage, immediate bool) error {
 		fns:       map[string]pcodeFn{},
 		immediate: immediate,
 	}
+	for _, fn := range img.Fns {
+		vm.fns[fn.Name] = fn
+	}
 	if !immediate && m.startLine > 0 {
 		ip, ok := img.lineIP(m.startLine)
 		if !ok {
@@ -306,8 +309,7 @@ func (vm *pvm) step(op byte) error {
 		if err != nil {
 			return err
 		}
-		m.onErrorLine = int(n)
-		return nil
+		return m.setOnError(int(n))
 	case opResumeNext:
 		return vm.resume(-1)
 	case opResumeRetry:
@@ -431,7 +433,9 @@ func (vm *pvm) step(op byte) error {
 			st.hasChan = true
 			st.channel = numLit{v: vm.inChan}
 		}
-		return m.doLineInput(st)
+		err = m.doLineInput(st)
+		vm.hasInChan = false
+		return err
 	case opOpen:
 		mode := vm.str()
 		flags := vm.u8()
@@ -820,7 +824,7 @@ func (vm *pvm) execMat() error {
 		default:
 			st.matKind = "IDN"
 		}
-	case matZerRedim, matConRedim, matIdnRedim:
+	case matZerRedim, matConRedim, matIdnRedim, matReadRedim, matInputRedim:
 		st.matDest = vm.str()
 		n := int(vm.u8())
 		bounds := make([]expr, n)
@@ -837,8 +841,14 @@ func (vm *pvm) execMat() error {
 			st.matKind = "ZER"
 		case matConRedim:
 			st.matKind = "CON"
-		default:
+		case matIdnRedim:
 			st.matKind = "IDN"
+		case matReadRedim:
+			st.matKind = "READ"
+			st.matNames = []string{st.matDest}
+		default:
+			st.matKind = "INPUT"
+			st.matNames = []string{st.matDest}
 		}
 	case matCopy, matTrn, matInv:
 		st.matDest = vm.str()
@@ -1061,7 +1071,9 @@ func (vm *pvm) inputOne() error {
 		st.hasPrompt = true
 		st.prompt = &prompt
 	}
-	return vm.m.doInput(st)
+	err = vm.m.doInput(st)
+	vm.hasInChan = false
+	return err
 }
 
 func (vm *pvm) push(v value) { vm.stack = append(vm.stack, v) }

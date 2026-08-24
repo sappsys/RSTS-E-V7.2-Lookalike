@@ -7,6 +7,9 @@ import (
 func (m *Machine) doMat(s stmt) error {
 	switch s.matKind {
 	case "READ":
+		if err := m.matRedimFromStmt(s); err != nil {
+			return err
+		}
 		for _, name := range s.matNames {
 			if err := m.matRead(name); err != nil {
 				return err
@@ -16,6 +19,9 @@ func (m *Machine) doMat(s stmt) error {
 	case "PRINT":
 		return m.matPrint(s)
 	case "INPUT":
+		if err := m.matRedimFromStmt(s); err != nil {
+			return err
+		}
 		for _, name := range s.matNames {
 			if err := m.matInput(name); err != nil {
 				return err
@@ -59,6 +65,28 @@ func (m *Machine) doMat(s stmt) error {
 	default:
 		return m.err("Syntax error")
 	}
+}
+
+func (m *Machine) matRedimFromStmt(s stmt) error {
+	if len(s.matBounds) == 0 {
+		return nil
+	}
+	dest := s.matDest
+	if dest == "" {
+		if len(s.matNames) == 0 {
+			return m.err("Syntax error")
+		}
+		dest = s.matNames[0]
+	}
+	bounds := make([]int, len(s.matBounds))
+	for i, b := range s.matBounds {
+		n, err := m.evalNum(b)
+		if err != nil {
+			return err
+		}
+		bounds[i] = int(n)
+	}
+	return m.dimArray(dest, bounds)
 }
 
 func (m *Machine) matInfo(name string) (*arrayInfo, error) {
@@ -353,6 +381,16 @@ func (m *Machine) matAddSub(dest, left, right string, add bool) error {
 	return nil
 }
 
+func (m *Machine) matMulGet(name string, r, c int, twoD, colVec bool) (value, error) {
+	if twoD {
+		return m.getArray(name, []int{r, c})
+	}
+	if colVec {
+		return m.getArray(name, []int{r})
+	}
+	return m.getArray(name, []int{c})
+}
+
 func (m *Machine) matMul(dest, left, right string) error {
 	li, err := m.matInfo(left)
 	if err != nil {
@@ -362,28 +400,49 @@ func (m *Machine) matMul(dest, left, right string) error {
 	if err != nil {
 		return err
 	}
-	ar, ac := m.matSize(li)
-	br, bc := m.matSize(ri)
+	left2, right2 := len(li.dims) == 2, len(ri.dims) == 2
+	var ar, ac, br, bc int
+	if left2 {
+		ar, ac = li.dims[0], li.dims[1]
+	} else {
+		// 1D left operand is a row vector.
+		ar, ac = 1, li.dims[0]
+	}
+	if right2 {
+		br, bc = ri.dims[0], ri.dims[1]
+	} else {
+		// 1D right operand is a column vector (MAT B = Q * Y).
+		br, bc = ri.dims[0], 1
+	}
 	if ac != br {
 		return m.err("Incompatible dimensions")
 	}
 	if m.arrays[dest] == nil {
-		if err := m.dimArray(dest, []int{ar, bc}); err != nil {
+		switch {
+		case ar == 1 && bc == 1:
+			err = m.dimArray(dest, []int{1})
+		case ar == 1:
+			err = m.dimArray(dest, []int{bc})
+		case bc == 1:
+			err = m.dimArray(dest, []int{ar})
+		default:
+			err = m.dimArray(dest, []int{ar, bc})
+		}
+		if err != nil {
 			return err
 		}
 	}
-	l2, r2 := len(li.dims) == 2, len(ri.dims) == 2
 	tmp := make([][]float64, ar)
 	for i := 0; i < ar; i++ {
 		tmp[i] = make([]float64, bc)
 		for j := 0; j < bc; j++ {
 			sum := 0.0
 			for k := 1; k <= ac; k++ {
-				av, err := m.matGet(left, i+1, k, l2)
+				av, err := m.matMulGet(left, i+1, k, left2, false)
 				if err != nil {
 					return err
 				}
-				bv, err := m.matGet(right, k, j+1, r2)
+				bv, err := m.matMulGet(right, k, j+1, right2, !right2)
 				if err != nil {
 					return err
 				}
@@ -401,9 +460,21 @@ func (m *Machine) matMul(dest, left, right string) error {
 		}
 	}
 	d2 := len(m.arrays[dest].dims) == 2
+	destCol := !d2 && bc == 1
 	for i := 1; i <= ar; i++ {
 		for j := 1; j <= bc; j++ {
-			if err := m.matSet(dest, i, j, d2, numValue(tmp[i-1][j-1])); err != nil {
+			v := numValue(tmp[i-1][j-1])
+			if d2 {
+				if err := m.matSet(dest, i, j, true, v); err != nil {
+					return err
+				}
+				continue
+			}
+			idx := j
+			if destCol {
+				idx = i
+			}
+			if err := m.setArray(dest, []int{idx}, v); err != nil {
 				return err
 			}
 		}

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 var guestGames = []string{
@@ -53,10 +54,11 @@ func TestIfGotoWithoutThen(t *testing.T) {
 	}
 }
 
-func TestInputPromptWithoutComma(t *testing.T) {
-	out := runProgram(t, "10 INPUT \"A\"X\n20 PRINT X\n30 END\n", "7")
-	if !strings.Contains(out, "7") {
-		t.Fatalf("INPUT prompt: %q", out)
+func TestInputLineKeepsCRLF(t *testing.T) {
+	out := runProgram(t, "10 INPUT LINE A$\n20 PRINT LEN(A$); INSTR(1,A$,CHR$(13)+CHR$(10))\n30 END\n", "HI")
+	fields := strings.Fields(out)
+	if len(fields) < 2 || fields[0] != "4" || fields[1] != "3" {
+		t.Fatalf("INPUT LINE CR/LF: %q", out)
 	}
 }
 
@@ -119,6 +121,61 @@ func TestBunnyRuns(t *testing.T) {
 	}
 	if !strings.Contains(got, "*0*0") {
 		t.Fatalf("no picture:\n%s", got)
+	}
+}
+
+func TestSunReachesPrompt(t *testing.T) {
+	sh, err := NewShell(t.TempDir(), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh.Login("GUEST", "GUEST")
+	var out strings.Builder
+	sh.out = &out
+	c := &capture{inputs: []string{"NEW"}}
+	sh.Basic.IO.Read = c.read
+	sh.Basic.IO.Write = sh.write
+	deadline := time.Now().Add(5 * time.Second)
+	sh.Basic.IO.PollInterrupt = func() bool { return time.Now().After(deadline) }
+	src := samples["100,100"]["SUN.BAS"]
+	if src == "" {
+		t.Fatal("SUN.BAS not seeded")
+	}
+	if err := sh.Basic.LoadSource(src, "SUN"); err != nil {
+		t.Fatal(err)
+	}
+	_ = sh.Basic.RunProgram()
+	got := out.String()
+	if !strings.Contains(got, "NEW DATA OR OLD DATA") {
+		t.Fatalf("did not reach the SUN prompt:\n%s", got)
+	}
+}
+
+func TestStepwiNoFalseReturn(t *testing.T) {
+	sh, err := NewShell(t.TempDir(), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh.Login("GUEST", "GUEST")
+	var out strings.Builder
+	sh.out = &out
+	c := &capture{}
+	sh.Basic.IO.Read = c.read
+	sh.Basic.IO.Write = sh.write
+	src := samples["100,100"]["STEPWI.BAS"]
+	if src == "" {
+		t.Fatal("STEPWI.BAS not seeded")
+	}
+	if err := sh.Basic.LoadSource(src, "STEPWI"); err != nil {
+		t.Fatal(err)
+	}
+	err = sh.Basic.RunProgram()
+	got := out.String()
+	if !strings.Contains(got, "STEP-WISE REGRESSION") {
+		t.Fatalf("did not print the banner:\n%s", got)
+	}
+	if err != nil && strings.Contains(err.Error(), "RETURN without GOSUB") {
+		t.Fatalf("ON ERROR GOTO 0 fell through to line 10000: %v\n%s", err, got)
 	}
 }
 

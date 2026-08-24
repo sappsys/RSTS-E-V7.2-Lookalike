@@ -324,11 +324,29 @@ func (t *tokenizer) readIdent() token {
 	start := t.i
 	for t.i < n {
 		ch := t.text[t.i]
-		if unicode.IsLetter(rune(ch)) || unicode.IsDigit(rune(ch)) || ch == '_' || ch == '$' || ch == '%' {
+		if unicode.IsLetter(rune(ch)) || unicode.IsDigit(rune(ch)) || ch == '_' {
 			t.i++
 			continue
 		}
 		break
+	}
+	// $ and % are type suffixes and end the name, so N$S0 is N$ then S0.
+	for t.i < n && (t.text[t.i] == '$' || t.text[t.i] == '%') {
+		t.i++
+	}
+	// CVT$F and friends put $ in the middle of letters. Take the longer
+	// token only when that whole spelling is a built-in.
+	j := t.i
+	for j < n {
+		ch := t.text[j]
+		if unicode.IsLetter(rune(ch)) || unicode.IsDigit(rune(ch)) || ch == '_' || ch == '$' || ch == '%' {
+			j++
+			continue
+		}
+		break
+	}
+	if j > t.i && builtins[strings.ToUpper(t.text[start:j])] {
+		t.i = j
 	}
 	name := strings.ToUpper(t.text[start:t.i])
 	if strings.HasPrefix(name, "REM") {

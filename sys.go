@@ -144,17 +144,42 @@ func defaultSys(arg string, m *Machine) (string, error) {
 		// 30 NUL bytes, not a dummy PPN. This is not a complete Digital FIP.
 		return fipCall(arg, m)
 	case 7:
-		return NowTime(), nil
+		return m.coreCommonGet(), nil
 	case 8:
-		if io.Privileged {
-			return string([]byte{255, 255}), nil
-		}
-		return string([]byte{0, 0}), nil
+		return m.coreCommonPut(arg), nil
 	case 9:
 		return "SY", nil
 	default:
 		return "", basicErr("Illegal SYS function")
 	}
+}
+
+// Core common is a per-job string that CHAIN keeps. SYS(CHR$(7%)) reads
+// it; SYS(CHR$(8%)+s$) writes it. STAT11 and COSAP pass the data-file
+// name and dimensions this way. Digital's buffer was 127 characters.
+const coreCommonLen = 127
+
+func (m *Machine) coreCommonGet() string {
+	s := m.coreCommon
+	if len(s) < coreCommonLen {
+		s += strings.Repeat(" ", coreCommonLen-len(s))
+	}
+	if len(s) > coreCommonLen {
+		s = s[:coreCommonLen]
+	}
+	return s
+}
+
+func (m *Machine) coreCommonPut(arg string) string {
+	body := ""
+	if len(arg) > 1 {
+		body = arg[1:]
+	}
+	if len(body) > coreCommonLen {
+		body = body[:coreCommonLen]
+	}
+	m.coreCommon = body
+	return m.coreCommonGet()
 }
 
 func fipPayload(arg string) string {
