@@ -86,7 +86,7 @@ Options:
 | `--no-console` | Telnet and serial only |
 | `--no-telnet` | Console and serial only |
 | `--no-update` | Do not check GitHub for a newer binary |
-| `--version` | Print the release and CPU, e.g. `RSTS V7.2-17  (PDP-11/70)` |
+| `--version` | Print the release and CPU, e.g. `RSTS V7.2-18  (PDP-11/70)` |
 
 `config.toml` lists every setting. Commented lines are defaults, or options that are not in use. Uncomment a line to override (`--disk`, `--port`, `--guest`, `--login`, `--no-console`, `--no-telnet` still win).
 
@@ -159,7 +159,7 @@ HELLO
 Account or Name: GUEST
 Password:
 
-RSTS V7.2-17  Job 1  KB0  17-Aug-26  7:23 PM
+RSTS V7.2-18  Job 1  KB0  17-Aug-26  7:23 PM
 User:  100,100
 
 Ready

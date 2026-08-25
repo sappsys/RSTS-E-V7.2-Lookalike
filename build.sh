@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build RSTS/E V7.2-17 for any platform and architecture the Go toolchain
+# Build RSTS/E V7.2-18 for any platform and architecture the Go toolchain
 # supports.
 #
 # CGO is off for every target, so the binary carries its own runtime and
