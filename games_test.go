@@ -60,6 +60,14 @@ func TestInputLineKeepsCRLF(t *testing.T) {
 	if len(fields) < 2 || fields[0] != "4" || fields[1] != "3" {
 		t.Fatalf("INPUT LINE CR/LF: %q", out)
 	}
+	// SUN.BAS line 121: integer start and CHR$(13%)+CHR$(10%).
+	out = runProgram(t, "120 PRINT \"Q\"\n121 INPUT LINE V$ : I%=INSTR(1%,V$,CHR$(13%)+CHR$(10%)) :\n    GO TO 120 UNLESS I% : PRINT \"OK\"\n130 END\n", "HELLO")
+	if strings.Count(out, "Q") != 1 {
+		t.Fatalf("line 121 re-asked: %q", out)
+	}
+	if !strings.Contains(out, "OK") {
+		t.Fatalf("line 121 did not accept the line: %q", out)
+	}
 }
 
 func TestDecusProgramsRun(t *testing.T) {
@@ -124,6 +132,62 @@ func TestBunnyRuns(t *testing.T) {
 	}
 }
 
+func TestSunVirtualInputLine(t *testing.T) {
+	sh, err := NewShell(t.TempDir(), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh.Login("GUEST", "GUEST")
+	var out strings.Builder
+	sh.out = &out
+	c := &capture{inputs: []string{"HELLO"}}
+	sh.Basic.IO.Read = c.read
+	sh.Basic.IO.Write = sh.write
+	src := `10 DIM #2%, N$(50%)=8%,M1$(50%)=64%,O%(50%),P%(50%),D$(50%)=8%,T(50%),D(10000%)
+20 OPEN "T.DAT" FOR OUTPUT AS FILE 2% : O%(0%)=0% : P%(0%)=1% : CLOSE 2%
+30 OPEN "T.DAT" FOR INPUT AS FILE 2%
+120 PRINT "Q"
+121 INPUT LINE V$ : I%=INSTR(1%,V$,CHR$(13%)+CHR$(10%)) : PRINT "LEN";LEN(V$);"I";I% : GO TO 120 UNLESS I%
+122 PRINT "OK"
+130 END
+`
+	if err := sh.Basic.LoadSource(src, "T"); err != nil {
+		t.Fatal(err)
+	}
+	_ = sh.Basic.RunProgram()
+	got := out.String()
+	if !strings.Contains(got, "OK") {
+		t.Fatalf("virtual+INPUT LINE: %q", got)
+	}
+}
+
+func TestVirtualWriteAfterOpenInput(t *testing.T) {
+	sh, err := NewShell(t.TempDir(), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh.Login("GUEST", "GUEST")
+	var out strings.Builder
+	sh.out = &out
+	src := `10 DIM #1%, A$(10%)=16%
+20 OPEN "V.DAT" FOR OUTPUT AS FILE 1% : A$(0%)="X" : CLOSE 1%
+30 OPEN "V.DAT" FOR INPUT AS FILE 1%
+40 A$(0%)="HELLO" : CLOSE 1%
+50 OPEN "V.DAT" FOR INPUT AS FILE 1%
+60 PRINT A$(0%)
+70 END
+`
+	if err := sh.Basic.LoadSource(src, "V"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sh.Basic.RunProgram(); err != nil {
+		t.Fatalf("run: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "HELLO") {
+		t.Fatalf("virtual write after OPEN FOR INPUT: %q", out.String())
+	}
+}
+
 func TestSunReachesPrompt(t *testing.T) {
 	sh, err := NewShell(t.TempDir(), "", false)
 	if err != nil {
@@ -132,10 +196,10 @@ func TestSunReachesPrompt(t *testing.T) {
 	sh.Login("GUEST", "GUEST")
 	var out strings.Builder
 	sh.out = &out
-	c := &capture{inputs: []string{"NEW"}}
+	c := &capture{inputs: []string{"NEW", "TESTBANK", "STATS CLASS 101", "END"}}
 	sh.Basic.IO.Read = c.read
 	sh.Basic.IO.Write = sh.write
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(8 * time.Second)
 	sh.Basic.IO.PollInterrupt = func() bool { return time.Now().After(deadline) }
 	src := samples["100,100"]["SUN.BAS"]
 	if src == "" {
@@ -148,6 +212,44 @@ func TestSunReachesPrompt(t *testing.T) {
 	got := out.String()
 	if !strings.Contains(got, "NEW DATA OR OLD DATA") {
 		t.Fatalf("did not reach the SUN prompt:\n%s", got)
+	}
+	n := strings.Count(got, "DESCRIPTION OF DATABANK")
+	if n == 0 {
+		t.Fatalf("did not reach the description question:\n%s", got)
+	}
+	if n > 1 {
+		t.Fatalf("INPUT LINE at 121 kept re-asking (%d times):\n%s", n, got)
+	}
+	if !strings.Contains(got, "PROCEDURE") {
+		t.Fatalf("accepted the description but did not reach PROCEDURE:\n%s", got)
+	}
+}
+
+func TestReduceRuns(t *testing.T) {
+	sh, err := NewShell(t.TempDir(), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh.Login("GUEST", "GUEST")
+	var out strings.Builder
+	sh.out = &out
+	sh.term = &quietTerm{in: []string{"BOB"}, bytes: []byte("X\rQ\r")}
+	deadline := time.Now().Add(8 * time.Second)
+	sh.Basic.IO.PollInterrupt = func() bool { return time.Now().After(deadline) }
+	src := samples["100,100"]["REDUCE.BAS"]
+	if src == "" {
+		t.Fatal("REDUCE.BAS not seeded")
+	}
+	if err := sh.Basic.LoadSource(src, "REDUCE"); err != nil {
+		t.Fatal(err)
+	}
+	_ = sh.Basic.RunProgram()
+	got := out.String()
+	if !strings.Contains(got, "LET'S START WITH EASY ONES") {
+		t.Fatalf("did not reach the first drill:\n%s", got)
+	}
+	if !strings.Contains(got, "REDUCE!") {
+		t.Fatalf("did not print a problem:\n%s", got)
 	}
 }
 
@@ -242,6 +344,19 @@ func TestGuestGamesQuit(t *testing.T) {
 				t.Fatalf("output %q, want %q", out, c.want)
 			}
 		})
+	}
+}
+
+func TestTictacPlaysASquare(t *testing.T) {
+	out := runProgram(t, samples["100,100"]["TICTAC.BAS"], "5", "0")
+	if strings.Contains(out, "Subscript out of range") || strings.Contains(out, "Illegal number") {
+		t.Fatalf("TICTAC crashed:\n%s", out)
+	}
+	if !strings.Contains(out, "X") {
+		t.Fatalf("expected a board with X:\n%s", out)
+	}
+	if !strings.Contains(out, "ENOUGH") && !strings.Contains(out, "I WIN") && !strings.Contains(out, "YOU WIN") && !strings.Contains(out, "A DRAW") {
+		t.Fatalf("expected a move or a result:\n%s", out)
 	}
 }
 

@@ -36,6 +36,21 @@ func TestPascalFact(t *testing.T) {
 	wantPascal(t, samples["100,100"]["FACT.PAS"], "720")
 }
 
+func TestPascalRomanQsortPrime(t *testing.T) {
+	out := runPascal(t, samples["100,100"]["ROMAN.PAS"])
+	if !strings.Contains(out, "mmmmlxxxxvi") {
+		t.Fatalf("ROMAN: %q", out)
+	}
+	out = runPascal(t, samples["100,100"]["QSORT.PAS"])
+	if !strings.Contains(out, "Result: ddeeeffggghhhhhhhjjkkkkkkkkkllllnnrssssssst") {
+		t.Fatalf("QSORT: %q", out)
+	}
+	out = runPascal(t, samples["100,100"]["PRIME.PAS"])
+	if !strings.Contains(out, "1899 primes") {
+		t.Fatalf("PRIME: %q", out)
+	}
+}
+
 func TestPascalNestedProc(t *testing.T) {
 	src := wrapPas(`
 PROCEDURE OUTER;
@@ -289,7 +304,7 @@ func TestPascalCompileError(t *testing.T) {
 func TestPascalSamplesSeeded(t *testing.T) {
 	sh, _ := guestShell(t)
 	for _, name := range []string{
-		"HELLO.PAS", "FACT.PAS",
+		"HELLO.PAS", "FACT.PAS", "ROMAN.PAS", "QSORT.PAS", "PRIME.PAS",
 		"BAGELS.PAS", "HAMURA.PAS", "HUNT.PAS", "MAZE.PAS", "CHOMP.PAS", "CRAPS.PAS",
 	} {
 		spec, err := ParseFileSpec(name, "")
@@ -671,6 +686,111 @@ BEGIN
   SUM(B)
 END`)
 	wantPascal(t, src, "10 1 4")
+}
+
+func TestPascalReadIntsAcrossLines(t *testing.T) {
+	src := wrapPas(`
+VAR FT: TEXT;
+    X, Y, Z: INTEGER;
+BEGIN
+  REWRITE(FT);
+  WRITELN(FT, 42);
+  WRITELN(FT, 7645);
+  WRITELN(FT, 945);
+  RESET(FT);
+  READ(FT, X, Y, Z);
+  WRITELN(X, ' ', Y, ' ', Z)
+END`)
+	wantPascal(t, src, "42 7645 945")
+}
+
+func TestPascalSetIncomparable(t *testing.T) {
+	src := wrapPas(`
+VAR A, C: SET OF 1..10;
+BEGIN
+  A := [1, 2, 5, 7, 10];
+  C := [1, 5, 10, 6];
+  WRITELN(A >= C)
+END`)
+	wantPascal(t, src, "FALSE")
+}
+
+func TestPascalForBoundOnce(t *testing.T) {
+	src := wrapPas(`
+VAR I: INTEGER;
+BEGIN
+  I := 10;
+  FOR I := 1 TO I DO WRITE(I:1, ' ');
+  WRITELN
+END`)
+	wantPascal(t, src, "1 2 3 4 5 6 7 8 9 10")
+}
+
+func TestPascalFileBuffer(t *testing.T) {
+	src := wrapPas(`
+VAR FIA, FIB: FILE OF INTEGER;
+BEGIN
+  FIA^ := 43;
+  FIB^ := 78;
+  WRITELN(FIA^ + FIB^)
+END`)
+	wantPascal(t, src, "121")
+}
+
+func TestPascalTextEofLoop(t *testing.T) {
+	src := wrapPas(`
+VAR FT: TEXT;
+    C: CHAR;
+BEGIN
+  REWRITE(FT);
+  WRITELN(FT, 'AB');
+  RESET(FT);
+  WHILE NOT EOF(FT) DO BEGIN
+    IF EOLN(FT) THEN BEGIN READLN(FT); WRITELN END
+    ELSE BEGIN READ(FT, C); WRITE(C) END
+  END
+END`)
+	wantPascal(t, src, "AB")
+}
+
+func TestPascalResetRewind(t *testing.T) {
+	src := wrapPas(`
+VAR FT: TEXT;
+    Y: INTEGER;
+BEGIN
+  REWRITE(FT);
+  WRITELN(FT, 12:1);
+  WRITELN(FT, 34:1);
+  RESET(FT);
+  RESET(FT);
+  READLN(FT, Y);
+  WRITELN(Y)
+END`)
+	wantPascal(t, src, "12")
+}
+
+func TestPascalResetAfterRewriteVar(t *testing.T) {
+	src := wrapPas(`
+VAR FT: TEXT;
+    N: INTEGER;
+FUNCTION LEN(VAR F: TEXT): INTEGER;
+VAR C: CHAR; T: INTEGER;
+BEGIN
+  RESET(F);
+  T := 0;
+  WHILE NOT EOLN(F) DO BEGIN READ(F, C); T := T+1 END;
+  LEN := T
+END;
+BEGIN
+  REWRITE(FT);
+  WRITELN(FT, 42);
+  N := LEN(FT);
+  WRITELN(N)
+END`)
+	got := strings.TrimSpace(runPascal(t, src))
+	if got == "" || got == "0" {
+		t.Fatalf("RESET of VAR text after REWRITE: got %q", got)
+	}
 }
 
 func TestPascalGetPut(t *testing.T) {

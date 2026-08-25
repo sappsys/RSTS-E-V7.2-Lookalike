@@ -213,7 +213,10 @@ func smokeOpen(m *Machine, dir string, ch int, path, mode string) error {
 	)
 	switch strings.ToUpper(mode) {
 	case "INPUT":
-		f, err = os.Open(real)
+		f, err = os.OpenFile(real, os.O_RDWR, 0)
+		if err != nil {
+			f, err = os.Open(real)
+		}
 		if err != nil {
 			return basicErrCode("Can't find file or account", 5)
 		}

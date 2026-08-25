@@ -6,7 +6,7 @@ Seeded onto a new disk from this tree (`samples.go`). Rebuild the binary after y
 |---------|--------|----------------|
 | `[1,2]` SYSTEM | `cusps/`, `samples/1,2/` | Library CUSPs; `NOTICE.TXT`, `LOGIN.TXT` |
 | `[1,9]` LIBRARY | `demos/` | `COMP.BAS` exerciser, `DATA.BAS` virtual-array demo, `WHOAMI.BAS`/`.BAC`, `LOGIN.TXT` |
-| `[100,100]` GUEST | `samples/100,100/` | Games, language demos, and DECUS BASIC-PLUS that **compile and RUN** here |
+| `[100,100]` GUEST | `samples/100,100/` | Games, language demos, and DECUS BASIC-PLUS that **compile and RUN** here. Overlay fragments and truncated listings are in `testdata/basic/` (not seeded). |
 | `[200,200]` DEMO | `samples/200,200/` | `HELLO.BAS`, `SIEVE.BAS` |
 
 On the running system, `TYPE README.TXT` in `[100,100]` is the short in-account list. This file is the catalog.
@@ -15,15 +15,17 @@ DECUS listings came from the [RSTS-11 library on trailing-edge](https://pdp-11.t
 
 ## Do they actually run?
 
-Every guest `.BAS` **loads, compiles, and is RUN**. `TestRunAllGuestPrograms` feeds canned answers (Y/N/0/1/…) with a 2s cap. Two back-to-back passes of all **857** programs (DECUS RSTS-11 library plus later packages that compile here):
+Every seeded guest `.BAS` **loads, compiles, and is RUN**. The smoke harness keeps going after a valid stop: more numeric answers at INPUT, an empty file for a missing `OPEN FOR INPUT`, and `CHAIN` into another listing in this tree. A pass of all **824** programs in `samples/`:
 
 | RUN result | Count | Meaning |
 |------------|------:|---------|
-| ran to END | 225 | Finished without a BASIC error after canned answers. |
-| stopped at INPUT | 78 | Still wanted a line after the canned replies. |
-| needs a file | 178 | `OPEN` / `CHAIN` of a name that is not in this account. |
-| BASIC error | 372 | Overlay fragments, empty master files, or a loop that hits the iteration cap. None of these were syntax / illegal-character (those fail the test). |
-| hung | 4 | Still running after 2s. |
+| ran to END | 216 | Finished without a BASIC error after canned answers. |
+| stopped at INPUT | 122 | Still wanted a line after 80 canned replies (interactive loop). |
+| needs a file | 67 | `CHAIN` to a name that is not here, `EOF` on an empty file, or an illegal filespec. |
+| still running (cap) | 396 | Hit the opcode / time cap (game, idle loop, or empty virtual file). |
+| BASIC error | 23 | Empty master file, `SQR` of a negative, or divide-by-zero from a degenerate sample. Not syntax / illegal-character (those fail the test). |
+
+Listings that cannot RUN standalone (MASLIB/PAM function overlays, `$PLOT10` fragments, truncated GOTO, DIM after READ) are in [`testdata/basic/`](../testdata/basic/README) and are **not** seeded.
 
 Games written for this system, Donini’s DECUS demos, `DICE`, `COMP`, `SIEVE`, `UPTIME`, `SYSELF`, and the language samples are RUN with known answers and checked for output. `go test -count=2` repeats that suite.
 
@@ -74,6 +76,9 @@ Pascal (RUN *name* or RUN *name*.PAS):
 |---------|----------------|
 | `HELLO` | Writes HELLO FROM PASCAL. |
 | `FACT` | Prints 6 factorial (720). |
+| `ROMAN` | Jensen and Wirth roman numerals (program 4.7). |
+| `QSORT` | Quicksort of a packed string. |
+| `PRIME` | BYTE magazine sieve (10 iterations, 1899 primes). |
 | `BAGELS` | Pico / Fermi / Bagels. |
 | `HAMURA` | Hammurabi. |
 | `HUNT` | Hunt the Wumpus. |
@@ -338,7 +343,6 @@ Everything else in `[100,100]` that compiled. Status is the smoke `RUN` above, n
 | `EPHEM2` | needs a file or CHAIN target | EPHEM2 |
 | `EQUITY` | stopped at INPUT (needs you) | EQUITY ***** BUSINESS PROGRAM |
 | `ESTA` | needs a file or CHAIN target | PROGRAM ESTA, VERSION 1A (31-AUG-73)! |
-| `EVEN` | stopped at INPUT (needs you) | GAME OF EVEN WINS -- CYBERNETIC VERSION |
 | `EXAMPL` | stopped at INPUT (needs you) | EXAMPL -- EXAMPLE OF RECORD I/O PROGRAM! USING THE STANDARD ATRIBUTES SUBROUTINE. |
 | `EXDRSK` | stopped at INPUT (needs you) | EXDRSK*****BUSINESS PROGRAM |
 | `EXP` | stopped at INPUT (needs you) | EXP!! KEYED IN BY TIMOTHY SHANE MCCOY! AT CENTRAL STATE UNIVERSITY! ON PDP 11/45! VERSION RSTS/E ... |
@@ -842,7 +846,6 @@ Everything else in `[100,100]` that compiled. Status is the smoke `RUN` above, n
 | `TOWER` | stopped at INPUT (needs you) | INITIALIZE |
 | `TRAIN` | stopped at INPUT (needs you) | TIME - SPEED - DISTANCE EXERCISE |
 | `TRANSF` | stopped at INPUT (needs you) | 500.15 - STAT11 - TRANSFDATA TRANSFORMATION MODULERELEASED FOR SUBMISSION TO THE DECUS LIBRARY BY... |
-| `TRAP` | stopped at INPUT (needs you) | COPYRIGHT 1972 PEOPLE'S COMPUTER COMPANY |
 | `TRCK1` | stopped at INPUT (needs you) | TRCK.1**CALCULATE TRUCK FFREIGHT RATES**VERSION 1**30JUL1 |
 | `TREK` | stopped at INPUT (needs you) | PROGRAM SIMULATES TV PROGRAM STARTREK |
 | `TRIAN1` | stopped at INPUT (needs you) | TYPED IN BY P A PHOTOPOULOS! AT CENTRAL STATE UNIVERSITY! ON PDP 11/45! VERSION RSTS/E V06C |

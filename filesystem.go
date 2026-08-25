@@ -99,6 +99,13 @@ func (f FileInfo) Blocks() int {
 	return fileBlocks(f.Size, f.Cluster, f.Alloc)
 }
 
+// Allocated is the reserved size in 512-byte blocks. OPEN FILESIZE sets
+// it explicitly; otherwise it is the file's size rounded up to a cluster,
+// the same number DIR/A should print. Metadata often omits Alloc (0).
+func (f FileInfo) Allocated() int {
+	return f.Blocks()
+}
+
 func (f FileInfo) NamePart() string {
 	if i := strings.IndexByte(f.Name, '.'); i >= 0 {
 		return f.Name[:i]
@@ -598,13 +605,17 @@ func (d *Disk) ListDir(spec FileSpec, curProj, curProg int, privileged bool) (st
 		if meta.Prot != 0 {
 			prot = meta.Prot
 		}
+		alloc := meta.Alloc
+		if alloc <= 0 {
+			alloc = fileBlocks(info.Size(), meta.Cluster, 0)
+		}
 		infos = append(infos, FileInfo{
 			Name:     filename,
 			Size:     info.Size(),
 			Prot:     prot,
 			Modified: mod,
 			Cluster:  meta.Cluster,
-			Alloc:    meta.Alloc,
+			Alloc:    alloc,
 			Path:     filepath.Join(folder, ent.Name()),
 		})
 	}

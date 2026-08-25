@@ -41,6 +41,10 @@ const defaultConfigTOML = "# " + SystemLong + `  (PDP-11/70)
 # guest = false
 # login = ""
 # login = "GUEST"
+
+# Stop a runaway BASIC program (?Too many iterations). Off: run until Ctrl-C.
+# On: 200 million opcodes, 20 million statement-modifier loops.
+limit_iterations = false
 `
 
 // Config is loaded from config.toml. Command-line flags still override.
@@ -59,6 +63,9 @@ type Config struct {
 	// Guest logs the console in as GUEST. Login names the account to prompt for.
 	Guest bool
 	Login string
+	// LimitIterations caps RUN at pcodeMaxOps and statement modifiers
+	// at modifierMaxIters. Off by default (Ctrl-C is the stop).
+	LimitIterations bool
 }
 
 // DefaultConfig is what a missing or empty config.toml uses: 25 jobs,
@@ -200,6 +207,12 @@ func parseTOML(src string, cfg *Config) error {
 				return fmt.Errorf("login: %w", err)
 			}
 			cfg.Login = s
+		case "limit_iterations":
+			b, err := tomlBool(val)
+			if err != nil {
+				return fmt.Errorf("limit_iterations: %w", err)
+			}
+			cfg.LimitIterations = b
 		}
 	}
 	return nil

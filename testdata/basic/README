@@ -1,0 +1,19 @@
+BASIC-PLUS listings that do not run standalone
+==============================================
+
+These files compile as BASIC-PLUS but are not seeded onto a guest disk
+(`samples.go` only embeds `demos/` and `samples/`). They came from the
+DECUS RSTS-11 library as overlay fragments, truncated programs, or
+listings that require another file to be appended first.
+
+| Kind | Examples |
+|------|----------|
+| Function overlays | `FN3.BAS`…`FNT2.BAS` (MASLIB / PAM); they `DEF` a slice of FNxxx and end `I8%=FNC2%(0%)` |
+| Needs `$PLOT10` appended | `TEKDEM.BAS` |
+| Starts mid-program (no OPEN / no main) | `LDSADD.BAS` |
+| Truncated (GOTO / ON ERROR / GOSUB to a missing line) | `ADVFRQ`, `CARDS`, `COMPAC`, `TMFCEV`, `EVEN`, `TRAP` |
+| Broken control flow in the listing | `EXP049` (RETURN without GOSUB), `STU008` (NEXT without FOR) |
+| DIM / MAT does not match later use | `STORY` (READ 20 names before DIM), `ANVAR2`, `LPFLTR` |
+
+They stay here so the compiler can still see them; `TestDecusCorpus` and
+guest RUN tests only cover `samples/`.

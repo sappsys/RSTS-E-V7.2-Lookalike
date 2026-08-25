@@ -30,3 +30,7 @@
 # guest = false
 # login = ""
 # login = "GUEST"
+
+# Stop a runaway BASIC program (?Too many iterations). Off: run until Ctrl-C.
+# On: 200 million opcodes, 20 million statement-modifier loops.
+limit_iterations = false

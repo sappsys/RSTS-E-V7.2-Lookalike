@@ -83,6 +83,7 @@ type charDev interface {
 
 type fieldSlot struct {
 	name   string
+	idxs   []int
 	start  int
 	length int
 }
@@ -184,6 +185,12 @@ type Machine struct {
 	inputWait   float64
 	trapCtrlC   bool
 	scale       int
+	// limitIterations is config.toml limit_iterations. Off by default:
+	// a job runs until Ctrl-C. When on, RUN stops at pcodeMaxOps and
+	// statement modifiers stop at modifierMaxIters.
+	limitIterations bool
+	// maxOps, if > 0, stops RUN after that many opcodes (test harness).
+	maxOps int
 	// The variables a program reads after an operation: characters
 	// transferred, the channel's state, the determinant left by MAT INV,
 	// and the size MAT INPUT read.
@@ -307,12 +314,20 @@ func (m *Machine) readInput(prompt string) (string, error) {
 		s   string
 		err error
 	}
+	// WAIT n times out the next INPUT. n=0 polls: if a line is already
+	// waiting (typeahead, or a canned test Read) it is taken; otherwise
+	// error 15. A 0-duration timer loses the race to Read, so poll with
+	// a few milliseconds.
+	dur := time.Duration(m.inputWait * float64(time.Second))
+	if m.inputWait == 0 {
+		dur = 5 * time.Millisecond
+	}
 	ch := make(chan result, 1)
 	go func() {
 		s, err := m.IO.Read(prompt)
 		ch <- result{s, err}
 	}()
-	deadline := time.NewTimer(time.Duration(m.inputWait * float64(time.Second)))
+	deadline := time.NewTimer(dur)
 	defer deadline.Stop()
 	tick := time.NewTicker(20 * time.Millisecond)
 	defer tick.Stop()
@@ -494,8 +509,8 @@ func (m *Machine) LoadSource(text, name string) error {
 
 // unfoldBasicSource joins BASIC-PLUS continuation lines. A physical line
 // without a line number continues the previous numbered line (the DECUS
-// archive writes those as a leading tab). A trailing & is also stripped;
-// the tokenizer still treats & before a newline as a continuation.
+// archive writes those as a leading tab). A trailing & continues a line
+// unless the whole statement is &, which is PRINT.
 func unfoldBasicSource(text string) string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
@@ -515,19 +530,14 @@ func unfoldBasicSource(text string) string {
 			if cur != "" {
 				logical = append(logical, cur)
 			}
-			cur = strings.TrimRight(raw, " \t")
-			if strings.HasSuffix(cur, "&") {
-				cur = strings.TrimRight(strings.TrimSuffix(cur, "&"), " \t")
-			}
+			cur = stripContAmpersand(strings.TrimRight(raw, " \t"))
 			continue
 		}
 		if cur == "" {
 			continue
 		}
 		piece := strings.TrimLeft(raw, " \t")
-		if strings.HasSuffix(cur, "&") {
-			cur = strings.TrimRight(strings.TrimSuffix(cur, "&"), " \t")
-		}
+		cur = stripContAmpersand(cur)
 		// DECUS listings wrap at a newline with no space: "IF B > F" then
 		// "THEN PRINT" must not become FTHEN.
 		if cur != "" && piece != "" {
@@ -538,9 +548,7 @@ func unfoldBasicSource(text string) string {
 			}
 		}
 		cur += piece
-		if strings.HasSuffix(cur, "&") {
-			cur = strings.TrimRight(strings.TrimSuffix(cur, "&"), " \t")
-		}
+		cur = stripContAmpersand(cur)
 	}
 	if cur != "" {
 		logical = append(logical, cur)
@@ -549,6 +557,24 @@ func unfoldBasicSource(text string) string {
 		return ""
 	}
 	return strings.Join(logical, "\n") + "\n"
+}
+
+// stripContAmpersand removes a trailing line-continuation &. A numbered
+// line whose statement is only & is PRINT, not a continuation.
+func stripContAmpersand(s string) string {
+	t := strings.TrimRight(s, " \t")
+	if !strings.HasSuffix(t, "&") {
+		return t
+	}
+	body := strings.TrimLeft(t, " \t")
+	i := 0
+	for i < len(body) && body[i] >= '0' && body[i] <= '9' {
+		i++
+	}
+	if strings.TrimSpace(body[i:]) == "&" {
+		return t
+	}
+	return strings.TrimRight(strings.TrimSuffix(t, "&"), " \t")
 }
 
 func (m *Machine) LoadCompiled(text, name string, privImage bool) error {
@@ -752,7 +778,7 @@ func (m *Machine) doNext(varName string, order []int) (int, error) {
 		return 0, err
 	}
 	cur += frame.step
-	m.setVar(frame.varName, numValue(cur))
+	m.setVar(frame.varName, m.typedNum(frame.varName, cur))
 	cont := cur <= frame.end
 	if frame.step < 0 {
 		cont = cur >= frame.end
@@ -862,7 +888,7 @@ func (m *Machine) execCore(s stmt) (jump, error) {
 				return jump{}, err
 			}
 		}
-		m.setVar(s.forVar, numValue(start))
+		m.setVar(s.forVar, m.typedNum(s.forVar, start))
 		return jump{kind: jumpFor, frame: forFrame{kind: "FOR", varName: s.forVar, end: end, step: step}}, nil
 	case stNext:
 		return jump{kind: jumpNext, varName: s.nextVar}, nil
@@ -1161,14 +1187,17 @@ func (m *Machine) doLineInput(s stmt) error {
 		raw, err = m.fileReadLine(int(ch))
 	} else {
 		raw, err = m.readInput("")
-		if err == nil {
-			// Keyboard INPUT LINE keeps CR/LF; COSAP and other DECUS
-			// programs INSTR for CHR$(13)+CHR$(10) and strip them.
-			raw = strings.TrimRight(raw, "\r\n") + "\r\n"
-		}
 	}
 	if err != nil {
 		return err
+	}
+	// INPUT LINE from the keyboard keeps CR/LF, as SUN and other COSAP
+	// programs INSTR for CHR$(13)+CHR$(10). LINE INPUT # from a disk
+	// file is the record without the terminator, as COMP checks.
+	if !s.hasChan {
+		raw = strings.TrimRight(raw, "\r\n") + "\r\n"
+	} else {
+		raw = strings.TrimRight(raw, "\r\n")
 	}
 	m.recount = len(raw)
 	return m.assign(s.target, strValue(raw))
@@ -1304,9 +1333,21 @@ func (m *Machine) applyOpenMode(f *chanFile) error {
 		return nil
 	}
 	if f.modeN&modeAppend != 0 && f.file != nil && f.mode != "OUTPUT" {
-		if _, err := f.file.Seek(0, io.SeekEnd); err != nil {
+		path := f.path
+		if path == "" {
+			path = f.file.Name()
+		}
+		_ = f.file.Close()
+		nf, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND, 0o644)
+		if err != nil {
+			nf, err = os.OpenFile(path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o644)
+		}
+		if err != nil {
 			return m.err("I/O error")
 		}
+		f.file = nf
+		f.path = path
+		f.r = bufio.NewReader(nf)
 		if f.mode == "INPUT" {
 			f.mode = "APPEND"
 		}
@@ -1385,6 +1426,9 @@ func (f *chanFile) statusWord(channel int) int {
 func (m *Machine) eval(e expr) (value, error) {
 	switch n := e.(type) {
 	case numLit:
+		if n.isInt {
+			return intValue(n.v), nil
+		}
 		return numValue(n.v), nil
 	case strLit:
 		return strValue(n.v), nil
@@ -1405,10 +1449,22 @@ func (m *Machine) eval(e expr) (value, error) {
 		switch n.op {
 		case "-":
 			x, err := m.numVal(v)
-			return numValue(-x), err
+			if err != nil {
+				return value{}, err
+			}
+			if v.isInt {
+				return intValue(-x), nil
+			}
+			return numValue(-x), nil
 		case "+":
 			x, err := m.numVal(v)
-			return numValue(x), err
+			if err != nil {
+				return value{}, err
+			}
+			if v.isInt {
+				return intValue(x), nil
+			}
+			return numValue(x), nil
 		case "NOT":
 			x, err := m.numVal(v)
 			if err != nil {
@@ -1497,17 +1553,26 @@ func (m *Machine) binOp(op string, left, right value) (value, error) {
 		if err != nil {
 			return value{}, err
 		}
+		if left.isInt && right.isInt {
+			return intValue(a + b), nil
+		}
 		return m.numScaled(a + b), nil
 	case "-":
 		a, b, err := m.nums(left, right)
 		if err != nil {
 			return value{}, err
 		}
+		if left.isInt && right.isInt {
+			return intValue(a - b), nil
+		}
 		return m.numScaled(a - b), nil
 	case "*":
 		a, b, err := m.nums(left, right)
 		if err != nil {
 			return value{}, err
+		}
+		if left.isInt && right.isInt {
+			return intValue(a * b), nil
 		}
 		return m.numScaled(a * b), nil
 	case "/":
@@ -1516,7 +1581,15 @@ func (m *Machine) binOp(op string, left, right value) (value, error) {
 			return value{}, err
 		}
 		if b == 0 {
+			if left.isInt && right.isInt {
+				return value{}, m.err("Division by 0")
+			}
 			return value{}, m.err("Floating point error")
+		}
+		// Same type yields the same type: integer / integer truncates,
+		// so A%/B%*B%=A% is a divisibility test (REDUCE, GCF, FRACAD).
+		if left.isInt && right.isInt {
+			return intValue(float64(int(a) / int(b))), nil
 		}
 		return m.numScaled(a / b), nil
 	case `\`:
@@ -1656,7 +1729,11 @@ func (m *Machine) call(name string, args []value) (value, error) {
 			}
 		}
 		for i, p := range def.params {
-			m.vars[p] = args[i]
+			cv, err := m.coerceVar(p, args[i])
+			if err != nil {
+				return value{}, err
+			}
+			m.vars[p] = cv
 		}
 		defer func() {
 			for _, p := range def.params {
@@ -1667,7 +1744,11 @@ func (m *Machine) call(name string, args []value) (value, error) {
 				}
 			}
 		}()
-		return m.eval(def.body)
+		v, err := m.eval(def.body)
+		if err != nil {
+			return value{}, err
+		}
+		return m.coerceVar(name, v)
 	}
 	if stringsHasPrefix(name, "FN") {
 		return value{}, m.err("Undefined function")
@@ -2135,7 +2216,7 @@ func (m *Machine) coerceVar(name string, v value) (value, error) {
 		if err != nil {
 			return value{}, err
 		}
-		return numValue(float64(int(math.Round(n)))), nil
+		return intValue(math.Round(n)), nil
 	}
 	if v.isStr {
 		return value{}, m.err("Type mismatch")
@@ -2161,10 +2242,16 @@ func (m *Machine) coerceInput(target *varRef, v value) (value, error) {
 
 func (m *Machine) getVar(name string) value {
 	if v, ok := m.vars[name]; ok {
+		if strings.HasSuffix(name, "%") {
+			v.isInt = true
+		}
 		return v
 	}
 	if strings.HasSuffix(name, "$") {
 		return strValue("")
+	}
+	if strings.HasSuffix(name, "%") {
+		return intValue(0)
 	}
 	return numValue(0)
 }
@@ -2204,6 +2291,8 @@ func (m *Machine) dimArray(name string, bounds []int) error {
 	fill := numValue(0)
 	if strings.HasSuffix(name, "$") {
 		fill = strValue("")
+	} else if strings.HasSuffix(name, "%") {
+		fill = intValue(0)
 	}
 	data := make([]value, size)
 	for i := range data {
@@ -2307,7 +2396,11 @@ func (m *Machine) getArray(name string, idxs []int) (value, error) {
 	if info.virtChan != 0 {
 		return m.virtGet(info, off)
 	}
-	return info.data[off], nil
+	v := info.data[off]
+	if strings.HasSuffix(name, "%") {
+		v.isInt = true
+	}
+	return v, nil
 }
 
 func (m *Machine) setArray(name string, idxs []int, v value) error {
@@ -2362,7 +2455,7 @@ func (m *Machine) virtGet(info *arrayInfo, off int) (value, error) {
 		}
 		return strValue(string(buf)), nil
 	case info.isInt:
-		return numValue(cvtDollarPercent(string(buf))), nil
+		return intValue(cvtDollarPercent(string(buf))), nil
 	default:
 		return numValue(cvtDollarF(string(buf))), nil
 	}
@@ -2457,7 +2550,7 @@ func (m *Machine) fileWrite(ch int, text string) error {
 		return m.err("I/O error")
 	}
 	if _, err := f.file.WriteString(text); err != nil {
-		return err
+		return m.err("I/O error")
 	}
 	return m.checkWriteQuota(f)
 }
@@ -2525,7 +2618,15 @@ func fmtNum(v float64) string {
 }
 
 func numValue(n float64) value { return value{num: n} }
+func intValue(n float64) value { return value{num: float64(int(n)), isInt: true} }
 func strValue(s string) value  { return value{isStr: true, str: s} }
+
+func (m *Machine) typedNum(name string, n float64) value {
+	if strings.HasSuffix(name, "%") {
+		return intValue(n)
+	}
+	return numValue(n)
+}
 
 func (m *Machine) numVal(v value) (float64, error) {
 	if v.isStr {

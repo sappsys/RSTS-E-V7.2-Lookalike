@@ -93,10 +93,50 @@ func TestModifiers(t *testing.T) {
 	if strings.Contains(out, "X") {
 		t.Fatalf("unless fired: %q", out)
 	}
+	out = runProgram(t, "10 DIM B(9)\n20 FOR I=1 TO 9\\B(I)=0\\NEXT I\n30 K=0\n40 IF B(I)=0 THEN K=K+1 FOR I=1 TO 9\n50 PRINT K\n60 END\n")
+	if strings.TrimSpace(out) != "9" {
+		t.Fatalf("IF THEN FOR: %q", out)
+	}
+	out = runProgram(t, "10 X%=1%\\T2%,T4%=0%\\PRINT X%;T2%;T4%\n20 END\n")
+	fields := strings.Fields(out)
+	if len(fields) != 3 || fields[0] != "1" || fields[1] != "0" || fields[2] != "0" {
+		t.Fatalf("backslash multi-LET: %q", out)
+	}
+	out = strings.TrimSpace(runProgram(t, "10 PRINT 7\\3\n20 END\n"))
+	if strings.TrimSpace(out) != "2" {
+		t.Fatalf("integer division: %q", out)
+	}
+	out = runProgram(t, "10 IF I>2 THEN PRINT I FOR I=1 TO 4\n20 END\n")
+	got = strings.ReplaceAll(out, " ", "")
+	if !strings.Contains(got, "3") || !strings.Contains(got, "4") || strings.Contains(got, "1\n") {
+		t.Fatalf("IF I>2 THEN PRINT FOR: %q", out)
+	}
 	out = strings.TrimSpace(immediate(t, `PRINT I FOR I=1 TO 3`))
 	got = strings.ReplaceAll(out, " ", "")
 	if !strings.Contains(got, "1") || !strings.Contains(got, "3") {
 		t.Fatalf("immediate for: %q", out)
+	}
+}
+
+func TestWaitZeroSeesTypeahead(t *testing.T) {
+	out := runProgram(t, "10 WAIT 0\n20 INPUT A\n30 PRINT A\n40 END\n", "7")
+	if !strings.Contains(out, "7") {
+		t.Fatalf("WAIT 0 typeahead: %q", out)
+	}
+}
+
+func TestOpenInputModeAppendPrint(t *testing.T) {
+	src := "10 OPEN \"MAIL.LST\" FOR OUTPUT AS FILE 1\n20 PRINT #1, \"OLD\"\n30 CLOSE 1\n40 OPEN \"MAIL.LST\" FOR INPUT AS FILE 1, MODE 2%\n50 PRINT #1, \"NEW\"\n60 CLOSE 1\n70 END\n"
+	kind, msg, _ := runBasic(src, nil, 0, 0)
+	if kind != "ended" {
+		t.Fatalf("MODE 2 PRINT #: %s %s", kind, msg)
+	}
+}
+
+func TestUsingPadsMissingFields(t *testing.T) {
+	out := strings.TrimSpace(runProgram(t, "10 PRINT USING \"\\          \\ ####\", \"HI\"\n20 END\n"))
+	if !strings.Contains(out, "HI") {
+		t.Fatalf("USING pad: %q", out)
 	}
 }
 
@@ -187,6 +227,43 @@ func TestRecordIO(t *testing.T) {
 	out := c.out.String()
 	if !strings.Contains(out, "HELLO") || !strings.Contains(out, "WORLD") {
 		t.Fatalf("record: %q", out)
+	}
+}
+
+func TestFieldOverlay(t *testing.T) {
+	dir := t.TempDir()
+	c := &capture{}
+	m := NewMachine(IO{
+		Write: c.write,
+		Read:  c.read,
+		Open: func(m *Machine, ch int, path, mode string) error {
+			f, err := os.OpenFile(filepath.Join(dir, path), os.O_RDWR|os.O_CREATE, 0o644)
+			if err != nil {
+				return err
+			}
+			m.Files[ch] = &chanFile{file: f, mode: mode}
+			return nil
+		},
+	})
+	src := `10 OPEN "REC.DAT" AS FILE 1, RECORDSIZE 8
+20 FIELD #1%, K% AS Q$, 1% AS A$(K%) FOR K%=0% TO 4%
+30 A$(0%)="H": A$(1%)="I": A$(2%)="!"
+40 PUT #1%, RECORD 1
+50 A$(0%)="X": A$(1%)="X": A$(2%)="X"
+60 GET #1%, RECORD 1
+70 PRINT A$(0%);A$(1%);A$(2%)
+80 CLOSE 1
+90 END
+`
+	if err := m.LoadSource(src, "FLD"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RunProgram(); err != nil {
+		t.Fatal(err)
+	}
+	out := strings.TrimSpace(c.out.String())
+	if out != "HI!" {
+		t.Fatalf("FIELD overlay: %q", out)
 	}
 }
 

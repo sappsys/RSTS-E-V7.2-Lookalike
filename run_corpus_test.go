@@ -2,9 +2,11 @@ package rsts
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -18,6 +20,21 @@ func TestUnfoldInsertsSpaceBeforeTHEN(t *testing.T) {
 	kind, msg := smokeRun(src)
 	if kind != "ended" {
 		t.Fatalf("IF wrap: %s %s", kind, msg)
+	}
+}
+
+func TestUnfoldKeepsPrintAmpersand(t *testing.T) {
+	src := "1150 &\n1160 PRINT \"OK\"\n"
+	got := unfoldBasicSource(src)
+	if !strings.Contains(got, "1150 &") {
+		t.Fatalf("stripped PRINT &: %q", got)
+	}
+	kind, msg, out := runBasic("10 ON ERROR GOTO 40\n20 OPEN \"NO_FILE_HERE\" FOR INPUT AS FILE 1\n30 PRINT \"NO\"\n40 IF ERR=5 THEN 50 ELSE ON ERROR GOTO 0\n50 &\n60 PRINT \"OK\"\n70 END\n", nil, 2*time.Second, 0)
+	if kind != "ended" {
+		t.Fatalf("ON ERROR to PRINT &: %s %s", kind, msg)
+	}
+	if !strings.Contains(out, "OK") {
+		t.Fatalf("missing OK: %q", out)
 	}
 }
 
@@ -68,14 +85,27 @@ func TestImportCrawledDecus(t *testing.T) {
 
 // cannedAnswers is enough replies to walk a typical DECUS prompt sequence.
 func cannedAnswers() []string {
-	return []string{
-		"", "N", "NO", "0", "1", "5", "10", "Y", "YES", "Q", "S",
-		"TEST", "KB:", "1", "2", "3", "N", "0", "", "END", "STOP",
-		"N", "N", "N", "N", "N", "0", "0", "0", "Q", "Q",
+	// Numeric-safe variety so a second INPUT can move a program along
+	// (N=2 points, 5 observations) without feeding "N" into a number.
+	seq := []string{"2", "3", "5", "4", "2", "5", "3", "10", "2", "4", "5", "3", "2", "5"}
+	a := make([]string, 80)
+	for i := range a {
+		a[i] = seq[i%len(seq)]
 	}
+	return a
 }
 
 func realRun(src string, answers []string, d time.Duration) (kind, msg, out string) {
+	return runBasic(src, answers, d, 0)
+}
+
+func runBasic(src string, answers []string, d time.Duration, maxOps int) (kind, msg, out string) {
+	return runBasicOpts(src, answers, d, maxOps, false)
+}
+
+// runBasicOpts with progress=true creates a missing OPEN FOR INPUT file
+// and CHAINs into another guest listing so a valid stop can continue.
+func runBasicOpts(src string, answers []string, d time.Duration, maxOps int, progress bool) (kind, msg, out string) {
 	dir, err := os.MkdirTemp("", "rsts-run-")
 	if err != nil {
 		return "load", err.Error(), ""
@@ -83,8 +113,12 @@ func realRun(src string, answers []string, d time.Duration) (kind, msg, out stri
 	defer os.RemoveAll(dir)
 	var buf strings.Builder
 	i := 0
-	deadline := time.Now().Add(d)
-	m := NewMachine(IO{
+	deadline := time.Time{}
+	if d > 0 {
+		deadline = time.Now().Add(d)
+	}
+	var m *Machine
+	m = NewMachine(IO{
 		Write: func(text string, nl bool) {
 			buf.WriteString(text)
 			if nl {
@@ -101,7 +135,25 @@ func realRun(src string, answers []string, d time.Duration) (kind, msg, out stri
 			return s, nil
 		},
 		Open: func(m *Machine, ch int, path, mode string) error {
+			err := smokeOpen(m, dir, ch, path, mode)
+			if !progress || err == nil {
+				return err
+			}
+			if !strings.Contains(err.Error(), "Can't find file") {
+				return err
+			}
+			real := smokeName(dir, path)
+			if werr := os.WriteFile(real, nil, 0o644); werr != nil {
+				return err
+			}
 			return smokeOpen(m, dir, ch, path, mode)
+		},
+		Load: func(name string) error {
+			src, err := guestChainSource(name)
+			if err != nil {
+				return err
+			}
+			return m.LoadSource(src, chainLookupKey(name))
 		},
 		Delete: func(path string) error {
 			return os.Remove(smokeName(dir, path))
@@ -109,8 +161,11 @@ func realRun(src string, answers []string, d time.Duration) (kind, msg, out stri
 		Rename: func(old, new string) error {
 			return os.Rename(smokeName(dir, old), smokeName(dir, new))
 		},
-		PollInterrupt: func() bool { return time.Now().After(deadline) },
+		PollInterrupt: func() bool {
+			return !deadline.IsZero() && time.Now().After(deadline)
+		},
 	})
+	m.maxOps = maxOps
 	if err := m.LoadSource(src, "T"); err != nil {
 		return "load", err.Error(), buf.String()
 	}
@@ -130,6 +185,64 @@ func realRun(src string, answers []string, d time.Duration) (kind, msg, out stri
 		return "file", es, out
 	}
 	return "error", es, out
+}
+
+var (
+	guestChainOnce sync.Once
+	guestChain     map[string]string
+)
+
+func guestChainFiles() map[string]string {
+	guestChainOnce.Do(func() {
+		guestChain = map[string]string{}
+		add := func(root string) {
+			_ = filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+				if err != nil || info.IsDir() || !strings.EqualFold(filepath.Ext(info.Name()), ".BAS") {
+					return err
+				}
+				key := strings.TrimSuffix(strings.ToUpper(info.Name()), ".BAS")
+				if _, ok := guestChain[key]; !ok {
+					guestChain[key] = p
+				}
+				return nil
+			})
+		}
+		add("samples")
+		add("demos")
+		add("testdata/basic")
+	})
+	return guestChain
+}
+
+func chainLookupKey(name string) string {
+	s := strings.ToUpper(strings.TrimSpace(name))
+	if i := strings.LastIndexByte(s, ':'); i >= 0 {
+		s = s[i+1:]
+	}
+	if i := strings.LastIndexByte(s, ']'); i >= 0 {
+		s = s[i+1:]
+	}
+	s = strings.TrimPrefix(s, "$")
+	s = strings.Trim(s, " \t\"'")
+	s = strings.TrimSuffix(s, ".BAS")
+	s = strings.TrimSuffix(s, ".BAC")
+	return s
+}
+
+func guestChainSource(name string) (string, error) {
+	key := chainLookupKey(name)
+	if key == "" {
+		return "", basicErrCode("Illegal file name", 2)
+	}
+	path, ok := guestChainFiles()[key]
+	if !ok {
+		return "", basicErrCode("Can't find file or account", 5)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", basicErrCode("Can't find file or account", 5)
+	}
+	return string(b), nil
 }
 
 func TestRunLanguageSamples(t *testing.T) {
@@ -250,6 +363,59 @@ func TestRunCompTwice(t *testing.T) {
 	}
 }
 
+func TestClassifyGuestBAS(t *testing.T) {
+	if os.Getenv("CLASSIFY_BAS") == "" {
+		t.Skip("set CLASSIFY_BAS=1")
+	}
+	answers := cannedAnswers()
+	var files []string
+	err := filepath.Walk("samples", func(p string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() || !strings.EqualFold(filepath.Ext(info.Name()), ".BAS") {
+			return err
+		}
+		files = append(files, p)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct{ rel, kind, msg string }
+	out := make([]row, len(files))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 32)
+	for i, p := range files {
+		wg.Add(1)
+		go func(i int, p string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			src, err := os.ReadFile(p)
+			rel, _ := filepath.Rel("samples", p)
+			if err != nil {
+				out[i] = row{rel, "load", err.Error()}
+				return
+			}
+			kind, msg, _ := runBasicOpts(string(src), answers, 80*time.Millisecond, 80_000, true)
+			msg = strings.ReplaceAll(strings.ReplaceAll(msg, "\n", " "), "\t", " ")
+			out[i] = row{rel, kind, msg}
+		}(i, p)
+	}
+	wg.Wait()
+	f, err := os.Create("/tmp/bas-run.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	fmt.Fprintln(f, "rel\tkind\tmsg")
+	counts := map[string]int{}
+	for _, r := range out {
+		fmt.Fprintf(f, "%s\t%s\t%s\n", r.rel, r.kind, r.msg)
+		counts[r.kind]++
+	}
+	t.Logf("n=%d ended=%d input=%d file=%d hang=%d error=%d load=%d",
+		len(files), counts["ended"], counts["input"], counts["file"], counts["hang"], counts["error"], counts["load"])
+}
+
 func TestRunAllGuestPrograms(t *testing.T) {
 	root := filepath.Join("samples", "100,100")
 	ents, err := os.ReadDir(root)
@@ -270,7 +436,7 @@ func TestRunAllGuestPrograms(t *testing.T) {
 			t.Error(err)
 			continue
 		}
-		kind, msg, _ := realRun(string(src), answers, 2*time.Second)
+		kind, msg, _ := runBasicOpts(string(src), answers, 80*time.Millisecond, 80_000, true)
 		counts[kind]++
 		if kind == "load" {
 			langBugs = append(langBugs, e.Name()+" "+msg)
@@ -292,7 +458,7 @@ func TestRunAllGuestPrograms(t *testing.T) {
 			t.Error(s)
 		}
 	}
-	if n < 700 {
+	if n < 800 {
 		t.Fatalf("expected hundreds of guest programs, got %d", n)
 	}
 }

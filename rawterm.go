@@ -50,7 +50,7 @@ func (t *telnetConn) StopRaw() {
 	t.wmu.Unlock()
 }
 
-func (t *stdTerm) ReadByte() (byte, error) { return t.in.ReadByte() }
+func (t *stdTerm) ReadByte() (byte, error) { return t.GetByte(-1) }
 
 func (t *stdTerm) Size() (int, int) {
 	if f, ok := t.out.(*os.File); ok {

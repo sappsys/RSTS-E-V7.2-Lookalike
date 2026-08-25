@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -205,6 +206,7 @@ resume a program after RENUM.
   OPEN ... [FOR INPUT/OUTPUT/APPEND] AS FILE #n [, RECORDSIZE n]
                             [, MODE n] [, CLUSTERSIZE n] [, FILESIZE n]
   OPEN ... AS FILE #n, ORGANIZATION VIRTUAL
+                            (FOR INPUT still allows virtual-array writes)
   OPEN "PK:" AS FILE n      spawn a job on a pseudo keyboard
   OPEN "KB:" AS FILE n      this terminal
   OPEN "KBn:" AS FILE n     a keyboard at Bye (any user); logged-in (privileged)
@@ -216,8 +218,13 @@ resume a program after RENUM.
   MAP (name) LONG X%, STRING A$ = n
   GET #n [, RECORD n]   PUT #n [, RECORD n]   UNLOCK #n
                             GET/PUT of KB:/TT:/PK: with RECORDSIZE 1
-                            is one character; WAIT times that GET out
-  FIELD #n, n AS A$   LSET / RSET
+                            is one character; WAIT times that GET out.
+                            A keyboard GET returns at CR (Enter) even
+                            when FIELD/RECORDSIZE is longer than that.
+  FIELD #n, n AS A$     successive FIELD statements keep earlier
+                            slots (Huntsman: K% AS Q$, 1% AS M3$(K%)
+                            FOR K%=0% TO 10%). Array elements are allowed.
+  LSET / RSET
   CLOSE #n [,n...]  RANDOMIZE  DEF FNx = ...
   ON ERROR GOTO n / 0   RESUME [NEXT | n]
   CHAIN filespec [LINE] n   COMMON A, B$(n)   SLEEP seconds
@@ -230,6 +237,8 @@ resume a program after RENUM.
                             optional $ or % (A, A1, A$, A1$, FNA).
                             EXTEND allows 29 characters.
   SCALE n               round floating results to n decimals (0-6)
+  Integer % / % truncates (A%/B%*B%=A% tests that B% divides A%).
+  / of floating values is floating. \ is always integer division.
   NAME old AS new   KILL filespec
   END  STOP  REM  (or ! comment)
 
@@ -379,6 +388,7 @@ serial line is a RSTS job on its own KB: line (KB0: is the console).
     # disk         = "./disk"
     # guest        = false
     # login        = ""
+    # limit_iterations = false   runaway cap (200M ops / 20M modifiers)
 
 Defaults and unused keys stay commented in the file. Uncomment to override.
 
@@ -391,7 +401,8 @@ At the Bye prompt:  HELLO  then account and password.
 SYSTAT (SYS, WHO) is legal at Bye with no login.
 BYE logs out. EXIT or QUIT at Bye stops the emulator on the console
 (a Telnet EXIT hangs up that line only).
-Ctrl-C interrupts a running program; Ctrl-U kills the input line.
+Ctrl-C interrupts a running program and returns to Ready without waiting
+for Enter. Ctrl-U kills the input line.
 
 Serial lines are listed in serial, separated by commas. Each is
 answered at 9600 8N1 and behaves exactly like a Telnet line, and the
@@ -1038,7 +1049,7 @@ func FormatDirCols(dev, ppn string, infos []FileInfo, header bool, which string)
 		case "P":
 			fmt.Fprintf(&b, "%-9s.%-3s  %5s", clip(info.NamePart(), 9), clip(info.ExtPart(), 3), fmt.Sprintf("<%3d>", info.Prot))
 		case "A":
-			fmt.Fprintf(&b, "%-9s.%-3s  %6s", clip(info.NamePart(), 9), clip(info.ExtPart(), 3), strconv.Itoa(info.Alloc))
+			fmt.Fprintf(&b, "%-9s.%-3s  %6s", clip(info.NamePart(), 9), clip(info.ExtPart(), 3), strconv.Itoa(info.Allocated()))
 		case "C":
 			fmt.Fprintf(&b, "%-9s.%-3s  %5s", clip(info.NamePart(), 9), clip(info.ExtPart(), 3), strconv.Itoa(info.Cluster))
 		case "SU":
@@ -1048,7 +1059,7 @@ func FormatDirCols(dev, ppn string, infos []FileInfo, header bool, which string)
 				strconv.Itoa(info.Blocks()), fmt.Sprintf("<%3d>", info.Prot),
 				info.Modified.Format("02-Jan-06"),
 				strings.TrimLeft(info.Modified.Format("3:04 PM"), "0"),
-				strconv.Itoa(info.Alloc))
+				strconv.Itoa(info.Allocated()))
 		case "FC":
 			fmt.Fprintf(&b, dirRowFormat+"  %4s",
 				clip(info.NamePart(), 9), clip(info.ExtPart(), 3),
@@ -1062,7 +1073,7 @@ func FormatDirCols(dev, ppn string, infos []FileInfo, header bool, which string)
 				strconv.Itoa(info.Blocks()), fmt.Sprintf("<%3d>", info.Prot),
 				info.Modified.Format("02-Jan-06"),
 				strings.TrimLeft(info.Modified.Format("3:04 PM"), "0"),
-				strconv.Itoa(info.Alloc), strconv.Itoa(info.Cluster))
+				strconv.Itoa(info.Allocated()), strconv.Itoa(info.Cluster))
 		default:
 			fmt.Fprintf(&b, dirRowFormat,
 				clip(info.NamePart(), 9),
@@ -1105,33 +1116,159 @@ type terminal interface {
 }
 
 type stdTerm struct {
-	in  *bufio.Reader
-	out io.Writer
-	raw *term.State
+	in     *bufio.Reader
+	out    io.Writer
+	file   *os.File
+	raw    *term.State
+	mu     sync.Mutex
+	kicked bool
+}
+
+func newStdTerm() *stdTerm {
+	return &stdTerm{in: bufio.NewReader(os.Stdin), out: os.Stdout, file: os.Stdin}
 }
 
 func (t *stdTerm) Write(p []byte) (int, error) { return t.out.Write(p) }
+
+// InterruptRead unblocks a cooked stdin read so Ctrl-C does not wait
+// for Enter. The kernel still delivers SIGINT; this wakes the read
+// that was sitting in ReadString/ReadByte.
+func (t *stdTerm) InterruptRead() {
+	t.mu.Lock()
+	t.kicked = true
+	t.mu.Unlock()
+	t.setDeadline(time.Now())
+}
+
+func (t *stdTerm) ClearKick() {
+	t.mu.Lock()
+	t.kicked = false
+	t.mu.Unlock()
+	t.setDeadline(time.Time{})
+}
+
+func (t *stdTerm) takeKick() bool {
+	t.mu.Lock()
+	hit := t.kicked
+	t.kicked = false
+	t.mu.Unlock()
+	if hit {
+		t.setDeadline(time.Time{})
+	}
+	return hit
+}
+
+func (t *stdTerm) setDeadline(d time.Time) {
+	if t != nil && t.file != nil {
+		_ = t.file.SetReadDeadline(d)
+	}
+}
+
+func isDeadline(err error) bool {
+	return err != nil && (os.IsTimeout(err) || errors.Is(err, os.ErrDeadlineExceeded))
+}
 
 func (t *stdTerm) ReadLine(prompt string) (string, error) {
 	if prompt != "" {
 		fmt.Fprint(t.out, prompt)
 	}
-	line, err := t.in.ReadString('\n')
-	if err != nil && !(err == io.EOF && line != "") {
+	if t.file == nil {
+		line, err := t.in.ReadString('\n')
+		if err != nil && !(err == io.EOF && line != "") {
+			return "", err
+		}
+		return strings.TrimRight(line, "\r\n"), nil
+	}
+	var buf string
+	for {
+		if t.takeKick() {
+			return "", ErrInterrupt
+		}
+		t.setDeadline(time.Now().Add(50 * time.Millisecond))
+		chunk, err := t.in.ReadString('\n')
+		t.setDeadline(time.Time{})
+		if t.takeKick() {
+			return "", ErrInterrupt
+		}
+		buf += chunk
+		if err == nil || (err == io.EOF && buf != "") {
+			return strings.TrimRight(buf, "\r\n"), nil
+		}
+		if err == io.EOF {
+			return "", io.EOF
+		}
+		if isDeadline(err) {
+			continue
+		}
 		return "", err
 	}
-	return strings.TrimRight(line, "\r\n"), nil
 }
 
 func (t *stdTerm) GetByte(wait time.Duration) (byte, error) {
-	if wait == 0 && t.in.Buffered() == 0 {
-		return 0, errWaitTimeout
+	if wait == 0 {
+		if t.takeKick() {
+			return 0, ErrInterrupt
+		}
+		if t.in.Buffered() > 0 {
+			return t.in.ReadByte()
+		}
+		if t.file == nil {
+			return 0, errWaitTimeout
+		}
+		t.setDeadline(time.Now())
+		b, err := t.in.ReadByte()
+		t.setDeadline(time.Time{})
+		if err == nil {
+			return b, nil
+		}
+		if isDeadline(err) {
+			return 0, errWaitTimeout
+		}
+		if err == io.EOF {
+			return 0, io.EOF
+		}
+		return 0, err
 	}
-	b, err := t.in.ReadByte()
-	if err == io.EOF {
-		return 0, io.EOF
+	var end time.Time
+	if wait > 0 {
+		end = time.Now().Add(wait)
 	}
-	return b, err
+	for {
+		if t.takeKick() {
+			return 0, ErrInterrupt
+		}
+		if t.in.Buffered() > 0 {
+			return t.in.ReadByte()
+		}
+		d := time.Now().Add(50 * time.Millisecond)
+		if !end.IsZero() && d.After(end) {
+			d = end
+		}
+		if t.file != nil {
+			t.setDeadline(d)
+		}
+		b, err := t.in.ReadByte()
+		t.setDeadline(time.Time{})
+		if t.takeKick() {
+			return 0, ErrInterrupt
+		}
+		if err == nil {
+			return b, nil
+		}
+		if err == io.EOF {
+			return 0, io.EOF
+		}
+		if isDeadline(err) {
+			if !end.IsZero() && !time.Now().Before(end) {
+				return 0, errWaitTimeout
+			}
+			if t.file == nil {
+				return 0, err
+			}
+			continue
+		}
+		return 0, err
+	}
 }
 
 func (t *stdTerm) ReadPassword(prompt string) (string, error) {
@@ -1197,7 +1334,7 @@ func (sys *System) OpenConsole(login string, guest bool) (*Shell, error) {
 	if err != nil {
 		return nil, err
 	}
-	st := &stdTerm{in: bufio.NewReader(os.Stdin), out: os.Stdout}
+	st := newStdTerm()
 	s := sys.newSession(job, os.Stdout, st)
 	s.AutoLogin = login
 	s.Guest = guest
@@ -1290,6 +1427,7 @@ func (sys *System) newSession(job *Job, out io.Writer, term terminal) *Shell {
 		},
 	})
 	s.Basic.cpuStart = sys.Boot
+	s.Basic.limitIterations = sys.Config.LimitIterations
 	sys.registerShell(s)
 	s.syncJob()
 	return s
@@ -1636,7 +1774,13 @@ func (s *Shell) openDiskFile(m *Machine, channel int, spec FileSpec, mode string
 	var f *os.File
 	switch mode {
 	case "INPUT":
-		f, err = os.Open(real)
+		// Virtual arrays (SUN/COSAP) write after OPEN FOR INPUT. Sequential
+		// PRINT # is still refused (canWrite is false). RDWR so WriteAt
+		// works; fall back to read-only if the account cannot write.
+		f, err = os.OpenFile(real, os.O_RDWR, 0)
+		if err != nil {
+			f, err = os.Open(real)
+		}
 		if err != nil {
 			return basicErr("Can't find file or account")
 		}
@@ -3802,6 +3946,9 @@ func (s *Shell) cmdCont() {
 
 func (s *Shell) finishRun(err error) {
 	s.inProgram = false
+	if t, ok := s.term.(interface{ ClearKick() }); ok {
+		t.ClearKick()
+	}
 	if err != nil {
 		if errors.Is(err, ErrInterrupt) {
 			fmt.Fprint(s.out, "\n^C\n")
@@ -4372,12 +4519,15 @@ func parseLineRange(text string) (start, end int, hasStart, hasEnd bool) {
 // Main is the rsts command: flags, config.toml, then the console and
 // optional Telnet/serial lines. Returns a process exit status.
 func runConsoleINIT(sys *System) bool {
-	st := &stdTerm{in: bufio.NewReader(os.Stdin), out: os.Stdout}
+	st, out, restore := attachConsoleTerm()
+	if restore != nil {
+		defer restore()
+	}
 	sh := &Shell{
 		sys:      sys,
 		term:     st,
 		Disk:     sys.Disk,
-		out:      os.Stdout,
+		out:      out,
 		console:  true,
 		forceCh:  make(chan string, 8),
 		echo:     true,
@@ -4452,7 +4602,7 @@ Usage: rsts [options]
 
 config.toml keys (defaults and unused stay commented in the file):
   max_users (25)  telnet_port (23)  telnet_bind  telnet  console
-  serial  disk  guest  login
+  serial  disk  guest  login  limit_iterations (false)
 `)
 			return 0
 		}
@@ -4542,7 +4692,10 @@ config.toml keys (defaults and unused stay commented in the file):
 			sys.Close()
 			return 1
 		}
-		st := &stdTerm{in: bufio.NewReader(os.Stdin), out: os.Stdout}
+		st, out, restore := attachConsoleTerm()
+		if restore != nil {
+			defer restore()
+		}
 		ch := make(chan os.Signal, 1)
 		signal.Notify(ch, os.Interrupt)
 		go func() {
@@ -4554,7 +4707,7 @@ config.toml keys (defaults and unused stay commented in the file):
 				return
 			}
 		}()
-		sys.runOnTerm(job, os.Stdout, st, "CONSOLE", login, guest)
+		sys.runOnTerm(job, out, st, "CONSOLE", login, guest)
 		signal.Stop(ch)
 		if sys.Halted() || !(telnetOK || serialOK) {
 			sys.Close()

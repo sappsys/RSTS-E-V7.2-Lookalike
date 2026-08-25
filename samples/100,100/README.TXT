@@ -8,6 +8,9 @@ Useful commands at Ready:
   NEW HELLO.PAS       start Pascal in memory; EDIT, LIST, SAVE, RUN
   OLD HELLO.PAS       load Pascal source
   RUN FACT.PAS        Pascal factorial (or RUN HELLO.PAS)
+  RUN ROMAN.PAS       roman numerals (Jensen and Wirth)
+  RUN QSORT.PAS       quicksort a packed string
+  RUN PRIME.PAS       BYTE sieve (prints 1899 primes)
 
 Games (OLD name, then RUN):
   GUESS               number 1-100

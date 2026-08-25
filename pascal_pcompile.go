@@ -7,8 +7,9 @@ type pacC struct {
 	procMap map[*pProcDecl]int32
 	strMap  map[string]int32
 	procs   []*pProcDecl
-	labels  map[int64]pacLab
+	labels  map[labKey]pacLab
 	fixups  []pacFix
+	curBlk  *pBlock
 	withN   int
 	withs   []*pType
 	nslot   int
@@ -17,13 +18,19 @@ type pacC struct {
 	prog    *pProgram
 }
 
+type labKey struct {
+	b *pBlock
+	n int64
+}
+
 type pacLab struct {
-	ip, with int
+	ip, with, level int
 }
 
 type pacFix struct {
-	at, with int
-	lab      int64
+	at, with, level int
+	lab             int64
+	from            *pBlock
 }
 
 func compilePascalImage(prog *pProgram) (*pacImage, error) {
@@ -41,13 +48,14 @@ func compilePascalImage(prog *pProgram) (*pacImage, error) {
 	c.img.TextType = c.ty(prog.textType)
 	c.img.NilType = c.ty(prog.nilType)
 	c.registerProcs(prog.block)
-	c.emitAllProcs()
-	c.labels = map[int64]pacLab{}
+	c.labels = map[labKey]pacLab{}
 	c.fixups = nil
+	c.emitAllProcs()
 	c.withN = 0
 	c.withs = nil
 	c.nslot = prog.block.nslot
 	c.level = 1
+	c.curBlk = prog.block
 	c.img.Entry = len(c.code)
 	c.emitStmt(prog.block.body)
 	c.patch()
@@ -131,7 +139,10 @@ func (c *pacC) registerProcs(b *pBlock) {
 			c.procMap[pr] = int32(len(c.procs))
 			c.procs = append(c.procs, pr)
 		}
-		c.registerProcs(pr.block)
+		if pr.block != nil {
+			pr.block.Parent = b
+			c.registerProcs(pr.block)
+		}
 	}
 }
 
@@ -141,12 +152,11 @@ func (c *pacC) emitAllProcs() {
 		c.img.Procs[i] = c.procInfo(pr)
 	}
 	for i, pr := range c.procs {
-		c.labels = map[int64]pacLab{}
-		c.fixups = nil
 		c.withN = 0
 		c.withs = nil
 		c.nslot = pr.nslot
 		c.level = 1
+		c.curBlk = pr.block
 		if pr.sym != nil {
 			c.level = pr.sym.level + 1
 		}
@@ -154,7 +164,6 @@ func (c *pacC) emitAllProcs() {
 		if pr.block != nil {
 			c.emitStmt(pr.block.body)
 		}
-		c.patch()
 		c.emitOp(poRet, 0, 0, 0, 0)
 		c.img.Procs[i].NSlot = int32(c.nslot)
 	}
@@ -185,7 +194,7 @@ func (c *pacC) emitOp(op byte, a, b int32, i int64, f float64) int {
 
 func (c *pacC) patch() {
 	for _, f := range c.fixups {
-		lab, ok := c.labels[f.lab]
+		lab, ok := c.findLab(f.from, f.lab)
 		if !ok {
 			c.fail("undefined label", 0, 0)
 			continue
@@ -196,7 +205,19 @@ func (c *pacC) patch() {
 		}
 		c.code[f.at].A = int32(lab.ip)
 		c.code[f.at].B = pops
+		if lab.level < f.level {
+			c.code[f.at].I = int64(lab.level)
+		}
 	}
+}
+
+func (c *pacC) findLab(from *pBlock, n int64) (pacLab, bool) {
+	for b := from; b != nil; b = b.Parent {
+		if lab, ok := c.labels[labKey{b, n}]; ok {
+			return lab, true
+		}
+	}
+	return pacLab{}, false
 }
 
 func (c *pacC) emitStmt(s *pStmt) {
@@ -210,11 +231,11 @@ func (c *pacC) emitStmt(s *pStmt) {
 			c.emitStmt(x)
 		}
 	case pstLabel:
-		c.labels[s.lab] = pacLab{ip: len(c.code), with: c.withN}
+		c.labels[labKey{c.curBlk, s.lab}] = pacLab{ip: len(c.code), with: c.withN, level: c.level}
 		c.emitStmt(s.body)
 	case pstGoto:
 		at := c.emitOp(poJmp, 0, 0, 0, 0)
-		c.fixups = append(c.fixups, pacFix{at: at, lab: s.lab, with: c.withN})
+		c.fixups = append(c.fixups, pacFix{at: at, lab: s.lab, with: c.withN, from: c.curBlk, level: c.level})
 	case pstAssign:
 		c.emitAddr(s.lhs)
 		c.emitExpr(s.rhs)
@@ -279,11 +300,11 @@ func (c *pacC) emitFor(s *pStmt) {
 	lim := c.nslot
 	c.nslot++
 	c.emitAddr(s.lhs)
+	c.emitOp(poAddrVar, int32(c.level), int32(lim), int64(c.img.IntType), 0)
+	c.emitExpr(s.cond)
+	c.emitOp(poStore, 0, 0, 0, 0)
 	c.emitExpr(s.rhs)
 	c.emitOp(poStore, 0, 0, int64(s.line), 0)
-	c.emitExpr(s.cond)
-	c.emitOp(poAddrVar, int32(c.level), int32(lim), int64(c.img.IntType), 0)
-	c.emitOp(poStore, 0, 0, 0, 0)
 	step := int64(1)
 	if s.downto {
 		step = -1
@@ -673,7 +694,7 @@ func (c *pacC) emitStd(e *pExpr) {
 		c.emitOp(poStd, c.intern(name), int32(len(args)), int64(e.line), 0)
 	case "DISPOSE":
 		if len(args) > 0 {
-			c.emitAddr(args[0])
+			c.emitExpr(args[0])
 		}
 		c.emitOp(poStd, c.intern(name), int32(len(args)), int64(e.line), 0)
 	case "RESET", "REWRITE":

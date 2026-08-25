@@ -1,6 +1,7 @@
 package rsts
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -97,6 +98,32 @@ func TestPipCopySwitches(t *testing.T) {
 	}
 }
 
+func checkDirAllocNumber(t *testing.T, cmd, listing string, allocFromEnd int) {
+	t.Helper()
+	if !strings.Contains(listing, "HELLO") || !strings.Contains(listing, "Alloc") {
+		t.Fatalf("%s: %q", cmd, listing)
+	}
+	saw := false
+	for _, line := range strings.Split(listing, "\n") {
+		u := strings.ToUpper(line)
+		if !strings.Contains(u, "HELLO") || strings.Contains(u, "ALLOC") || strings.Contains(u, "TOTAL") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < allocFromEnd {
+			t.Fatalf("%s row: %q", cmd, line)
+		}
+		n, err := strconv.Atoi(fields[len(fields)-allocFromEnd])
+		if err != nil || n < 1 {
+			t.Fatalf("%s allocation is missing: %q", cmd, line)
+		}
+		saw = true
+	}
+	if !saw {
+		t.Fatalf("%s had no HELLO row:\n%s", cmd, listing)
+	}
+}
+
 func TestDirAllocBriefHeader(t *testing.T) {
 	sh, out := guestShell(t)
 	sh.Dispatch("SAVE HELLO")
@@ -111,9 +138,13 @@ func TestDirAllocBriefHeader(t *testing.T) {
 	}
 	out.Reset()
 	sh.Dispatch("DIR/A")
-	if !strings.Contains(out.String(), "HELLO") || !strings.Contains(out.String(), "Alloc") {
-		t.Fatalf("dir/a: %q", out.String())
-	}
+	checkDirAllocNumber(t, "DIR/A", out.String(), 1)
+	out.Reset()
+	sh.Dispatch("DIR/F/A")
+	checkDirAllocNumber(t, "DIR/F/A", out.String(), 1)
+	out.Reset()
+	sh.Dispatch("DIR/A/C")
+	checkDirAllocNumber(t, "DIR/A/C", out.String(), 2)
 	out.Reset()
 	sh.Dispatch("DIR/C")
 	if !strings.Contains(out.String(), "HELLO") || !strings.Contains(out.String(), "Clu") {

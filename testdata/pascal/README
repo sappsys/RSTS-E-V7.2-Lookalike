@@ -1,0 +1,17 @@
+ISO 7185:1990 / ANSI/IEEE 770X3.97-1983 Pascal corpus
+=====================================================
+
+Copied from Scott A. Moore's Pascal-P5 (public domain; see
+https://www.standardpascal.org/p5.html and
+https://github.com/samiam95124/Pascal-P5).
+
+| Directory | What it is |
+|-----------|------------|
+| `standard_tests/iso7185pat.pas` | Pascal Acceptance Test (PAT): one program that exercises the language and prints `s/b` expected results |
+| `standard_tests/iso7185prt*.pas` | Pascal Rejection Test (PRT): programs that must not compile, or must fail at run time |
+| `standard_tests/iso7185pat0001.pas` | Extra PAT: non-reserved words used as identifiers |
+| `sample_programs/` | ISO 7185 example and benchmark programs (hello, roman, qsort, prime, …) |
+
+`.inp` is stdin for the program. `.cmp` is P5's captured output, including its own banners; tests compare program text, not those banners.
+
+These files are testdata only. They are not seeded onto a guest disk.

@@ -149,7 +149,7 @@ func (s *Shell) fipDirScan(raw string) (string, error) {
 			info.NamePart(), info.ExtPart(), info.Blocks(), info.Prot,
 			info.Modified.Format("02-Jan-06"),
 			strings.TrimLeft(info.Modified.Format("3:04 PM"), "0"),
-			info.Cluster, info.Alloc, dev, ppn)
+			info.Cluster, info.Allocated(), dev, ppn)
 	}
 	if !indexed {
 		return dumpJoin(len(infos), rec), nil

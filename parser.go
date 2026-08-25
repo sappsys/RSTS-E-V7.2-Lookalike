@@ -7,7 +7,10 @@ import (
 
 type expr interface{ exprNode() }
 
-type numLit struct{ v float64 }
+type numLit struct {
+	v     float64
+	isInt bool
+}
 type strLit struct{ v string }
 type varRef struct {
 	name    string
@@ -109,8 +112,9 @@ type modifier struct {
 }
 
 type fieldItem struct {
-	length expr
-	name   string
+	length  expr
+	name    string
+	indices []expr
 }
 
 type mapField struct {
@@ -128,6 +132,7 @@ type dimItem struct {
 
 type value struct {
 	isStr bool
+	isInt bool
 	num   float64
 	str   string
 }
@@ -503,23 +508,48 @@ func (p *parser) backslashStartsStatement() bool {
 	if nxt.kind != tokIdent {
 		return false
 	}
-	j++
-	if j < len(p.tokens) && p.tokens[j].kind == tokLParen {
-		depth := 1
+	j = p.skipLetLHS(j)
+	if j < 0 {
+		return false
+	}
+	// T2%,T4%=0% is a multi-LET, not integer division of the previous expr.
+	for j < len(p.tokens) && p.tokens[j].kind == tokComma {
 		j++
-		for j < len(p.tokens) && depth > 0 {
-			switch p.tokens[j].kind {
-			case tokLParen:
-				depth++
-			case tokRParen:
-				depth--
-			case tokEOF, tokEOL:
-				return false
-			}
-			j++
+		if j >= len(p.tokens) || p.tokens[j].kind != tokIdent {
+			return false
+		}
+		j = p.skipLetLHS(j)
+		if j < 0 {
+			return false
 		}
 	}
 	return j < len(p.tokens) && p.tokens[j].kind == tokOp && p.tokens[j].text == "="
+}
+
+// skipLetLHS starts on an identifier and skips a LET left-hand side
+// (optional subscripts). Returns -1 if a parenthesis is unclosed.
+func (p *parser) skipLetLHS(j int) int {
+	j++
+	if j >= len(p.tokens) || p.tokens[j].kind != tokLParen {
+		return j
+	}
+	depth := 1
+	j++
+	for j < len(p.tokens) && depth > 0 {
+		switch p.tokens[j].kind {
+		case tokLParen:
+			depth++
+		case tokRParen:
+			depth--
+		case tokEOF, tokEOL:
+			return -1
+		}
+		j++
+	}
+	if depth != 0 {
+		return -1
+	}
+	return j
 }
 
 func (p *parser) parsePrint() (stmt, error) {
@@ -765,6 +795,7 @@ func (p *parser) parseIf() (stmt, error) {
 		}
 		s.elsePart = elsePart
 	}
+	hoistIfLoopMods(&s)
 	return s, nil
 }
 
@@ -789,7 +820,40 @@ func (p *parser) parseIfEnd() (stmt, error) {
 		}
 		s.elsePart = elsePart
 	}
+	hoistIfLoopMods(&s)
 	return s, nil
+}
+
+// hoistIfLoopMods moves a trailing FOR/WHILE/UNTIL from the THEN/ELSE body
+// onto the IF. BASIC-PLUS applies end-of-line modifiers to the whole
+// statement, so IF B(I)=0 THEN K=K+1 FOR I=1 TO 9 must set I before B(I).
+func hoistIfLoopMods(s *stmt) {
+	if s == nil || s.kind != stIf {
+		return
+	}
+	var src *stmt
+	switch {
+	case s.elsePart != nil && !s.elsePart.isLine && len(s.elsePart.stmts) == 1:
+		src = &s.elsePart.stmts[0]
+	case s.elsePart == nil && s.thenPart != nil && !s.thenPart.isLine && len(s.thenPart.stmts) == 1:
+		src = &s.thenPart.stmts[0]
+	default:
+		return
+	}
+	var keep, hoist []modifier
+	for _, m := range src.mods {
+		switch m.kind {
+		case "FOR", "WHILE", "UNTIL":
+			hoist = append(hoist, m)
+		default:
+			keep = append(keep, m)
+		}
+	}
+	if len(hoist) == 0 {
+		return
+	}
+	src.mods = keep
+	s.mods = append(s.mods, hoist...)
 }
 
 func (p *parser) parseBranch(stopElse bool) (*branch, error) {
@@ -1017,9 +1081,10 @@ func (p *parser) parseDataItem() value {
 	}
 	if p.tok().kind == tokNumber {
 		v := sign * p.tok().num
+		isInt := p.tok().isInt
 		p.i++
 		if p.atStop() || p.tok().kind == tokComma {
-			return value{num: v}
+			return value{num: v, isInt: isInt}
 		}
 		p.i = save
 	}
@@ -1580,8 +1645,9 @@ func (p *parser) parsePrimary() (expr, error) {
 	}
 	if p.tok().kind == tokNumber {
 		v := p.tok().num
+		isInt := p.tok().isInt
 		p.i++
-		return numLit{v: v}, nil
+		return numLit{v: v, isInt: isInt}, nil
 	}
 	if p.tok().kind == tokString {
 		v := p.tok().text
@@ -1799,11 +1865,11 @@ func (p *parser) parseField() (stmt, error) {
 		if err := p.expectKw("AS"); err != nil {
 			return stmt{}, err
 		}
-		name, err := p.identName()
+		v, err := p.parseVarRef()
 		if err != nil {
 			return stmt{}, err
 		}
-		s.fields = append(s.fields, fieldItem{length: length, name: name})
+		s.fields = append(s.fields, fieldItem{length: length, name: v.name, indices: v.indices})
 		if !p.acceptKind(tokComma) {
 			break
 		}

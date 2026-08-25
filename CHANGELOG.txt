@@ -10,10 +10,44 @@ The emulator identifies itself with whichever it is built from:
 SYS(CHR$(1)) and the login banner both report it.
 
 
-V7.2-17   in progress
+V7.2-17   25-Aug-2026
 ---------------------
 
-  Development after V7.2-16.
+https://github.com/sappsys/RSTS-E-V7.2-Lookalike/releases/tag/V7.2-17
+
+  Integer % / % is truncated division, as on V7.2, so A%/B%*B%=A%
+  is a divisibility test. REDUCE and the other Huntsman drills no
+  longer spin at line 1315.
+  INPUT LINE from the keyboard keeps CR/LF; LINE INPUT # from a file
+  is the record without the terminator.
+  OPEN FOR INPUT still allows virtual-array writes (SUN writes M1$(0%)
+  after OPEN FOR INPUT); sequential PRINT # on that channel does not.
+  FIELD keeps earlier slots when a later FIELD redefines the layout,
+  and maps array elements (M3$(K%)). Keyboard GET returns at CR, so
+  REDUCE can read a keystroke instead of waiting for the whole FIELD.
+  The local console is a raw terminal, like Telnet: Ctrl-C at INPUT
+  or GET stops the program at once. Cooked stdin used to wait for Enter.
+  limit_iterations in config.toml (default off) caps RUN at 200 million
+  opcodes and statement modifiers at 20 million; otherwise Ctrl-C stops
+  a runaway.
+  DIR/A, DIR/F/A, and DIR/A/C print allocated blocks (size rounded up
+  to a cluster) instead of zeros when OPEN FILESIZE was never used.
+  IF ... THEN ... FOR I=1 TO N applies the FOR to the whole IF, so
+  TICTAC can count empty squares after a move.
+  \ before a multi-LET (T2%,T4%=0%) is a statement separator, not
+  integer division, so PICTR2 and GENES run.
+  A line whose statement is only & is PRINT; unfold no longer drops it
+  as a continuation (CONVRT ON ERROR GOTO 1150).
+  WAIT 0 INPUT takes canned typeahead instead of always erroring 15.
+  OPEN FOR INPUT MODE 2 (append) reopens the file writable, and PRINT #
+  OS errors are ?I/O error. PRINT USING fills missing fields with 0 / empty.
+  Pascal is tested against Scott Moore's ISO 7185 PAT (Pascal-P5).
+  FOR bounds are evaluated before the control variable is assigned;
+  set >= is superset; RESET rewinds a local text file; READ of numbers
+  skips line marks. Guest [100,100] has ROMAN, QSORT, and PRIME.
+  Overlay fragments and truncated DECUS listings that cannot RUN
+  standalone live in testdata/basic (not seeded).
+
 
 
 V7.2-16   24-Aug-2026

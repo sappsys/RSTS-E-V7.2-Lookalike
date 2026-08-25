@@ -718,11 +718,17 @@ func (c *compiler) core(s stmt) error {
 			if err := c.expr(f.length); err != nil {
 				return err
 			}
+			for _, ix := range f.indices {
+				if err := c.expr(ix); err != nil {
+					return err
+				}
+			}
 		}
-		c.emit(opField)
+		c.emit(opFieldN)
 		c.emitU8(byte(len(s.fields)))
 		for _, f := range s.fields {
 			c.emitU16(c.intern(f.name))
+			c.emitU8(byte(len(f.indices)))
 		}
 		return nil
 	case stLset, stRset:
@@ -1202,6 +1208,11 @@ func (c *compiler) store(t *varRef) error {
 func (c *compiler) expr(e expr) error {
 	switch n := e.(type) {
 	case numLit:
+		if n.isInt {
+			c.emit(opPushInt)
+			c.emitU16(c.internNum(n.v))
+			return nil
+		}
 		if n.v == 1 {
 			c.emit(opPush1)
 			return nil

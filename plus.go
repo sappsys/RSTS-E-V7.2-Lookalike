@@ -6,6 +6,12 @@ import (
 	"strings"
 )
 
+const modifierMaxIters = 20_000_000
+
+func (m *Machine) hitIterLimit(n int) bool {
+	return m != nil && m.limitIterations && n >= modifierMaxIters
+}
+
 func (m *Machine) trap(err error) (jump, bool) {
 	if err == nil || errors.Is(err, ErrInterrupt) || m.onErrorLine == 0 || m.inHandler {
 		return jump{}, false
@@ -88,7 +94,10 @@ func (m *Machine) execMods(s stmt, mi int) (jump, error) {
 		}
 		return jump{}, nil
 	case "WHILE":
-		for n := 0; n < 1000000; n++ {
+		for n := 0; ; n++ {
+			if m.hitIterLimit(n) {
+				return jump{}, m.err("Too many iterations")
+			}
 			cond, err := m.eval(mod.cond)
 			if err != nil {
 				return jump{}, err
@@ -101,9 +110,11 @@ func (m *Machine) execMods(s stmt, mi int) (jump, error) {
 				return j, err
 			}
 		}
-		return jump{}, m.err("Too many iterations")
 	case "UNTIL":
-		for n := 0; n < 1000000; n++ {
+		for n := 0; ; n++ {
+			if m.hitIterLimit(n) {
+				return jump{}, m.err("Too many iterations")
+			}
 			cond, err := m.eval(mod.cond)
 			if err != nil {
 				return jump{}, err
@@ -116,7 +127,6 @@ func (m *Machine) execMods(s stmt, mi int) (jump, error) {
 				return j, err
 			}
 		}
-		return jump{}, m.err("Too many iterations")
 	case "FOR":
 		start, err := m.evalNum(mod.start)
 		if err != nil {
@@ -129,9 +139,12 @@ func (m *Machine) execMods(s stmt, mi int) (jump, error) {
 				return jump{}, err
 			}
 		}
-		m.setVar(mod.forVar, numValue(start))
+		m.setVar(mod.forVar, m.typedNum(mod.forVar, start))
 		if mod.forCond != "" {
-			for n := 0; n < 1000000; n++ {
+			for n := 0; ; n++ {
+				if m.hitIterLimit(n) {
+					return jump{}, m.err("Too many iterations")
+				}
 				cv, err := m.eval(mod.cond)
 				if err != nil {
 					return jump{}, err
@@ -151,15 +164,17 @@ func (m *Machine) execMods(s stmt, mi int) (jump, error) {
 				if err != nil {
 					return jump{}, err
 				}
-				m.setVar(mod.forVar, numValue(cur+step))
+				m.setVar(mod.forVar, m.typedNum(mod.forVar, cur+step))
 			}
-			return jump{}, m.err("Too many iterations")
 		}
 		end, err := m.evalNum(mod.end)
 		if err != nil {
 			return jump{}, err
 		}
-		for n := 0; n < 1000000; n++ {
+		for n := 0; ; n++ {
+			if m.hitIterLimit(n) {
+				return jump{}, m.err("Too many iterations")
+			}
 			cur, err := m.numVal(m.getVar(mod.forVar))
 			if err != nil {
 				return jump{}, err
@@ -174,9 +189,8 @@ func (m *Machine) execMods(s stmt, mi int) (jump, error) {
 			if err != nil || j.kind != jumpNone {
 				return j, err
 			}
-			m.setVar(mod.forVar, numValue(cur+step))
+			m.setVar(mod.forVar, m.typedNum(mod.forVar, cur+step))
 		}
-		return jump{}, m.err("Too many iterations")
 	default:
 		return m.execCore(s)
 	}
@@ -245,6 +259,9 @@ func (m *Machine) doChange(s stmt) error {
 		}
 		var b strings.Builder
 		for i := 1; i <= count; i++ {
+			if i&255 == 1 && m.IO.PollInterrupt != nil && m.IO.PollInterrupt() {
+				return ErrInterrupt
+			}
 			cv, err := m.getArray(name, []int{i})
 			if err != nil {
 				return err
@@ -282,6 +299,9 @@ func (m *Machine) doChange(s stmt) error {
 		return err
 	}
 	for i := 0; i < len(src); i++ {
+		if i&255 == 0 && m.IO.PollInterrupt != nil && m.IO.PollInterrupt() {
+			return ErrInterrupt
+		}
 		if err := m.setArray(s.toName, []int{i + 1}, numValue(float64(src[i]))); err != nil {
 			return err
 		}
@@ -325,7 +345,6 @@ func (m *Machine) doField(s stmt) error {
 	}
 	m.ensureRec(f)
 	off := 0
-	f.fields = nil
 	for _, item := range s.fields {
 		n, err := m.evalNum(item.length)
 		if err != nil {
@@ -334,6 +353,10 @@ func (m *Machine) doField(s stmt) error {
 		ln := int(n)
 		if ln < 0 {
 			ln = 0
+		}
+		idxs, err := m.evalIndices(item.indices)
+		if err != nil {
+			return err
 		}
 		if off+ln > f.recSize {
 			m.ensureRec(f)
@@ -345,13 +368,55 @@ func (m *Machine) doField(s stmt) error {
 				f.recSize = need
 			}
 		}
-		f.fields = append(f.fields, fieldSlot{name: item.name, start: off, length: ln})
+		slot := fieldSlot{name: item.name, idxs: append([]int(nil), idxs...), start: off, length: ln}
+		m.upsertField(f, slot)
 		spaces := strings.Repeat(" ", ln)
-		m.setVar(item.name, strValue(spaces))
-		copy(f.buf[off:off+ln], spaces)
+		if err := m.putFieldVar(slot, spaces); err != nil {
+			return err
+		}
+		if ln > 0 && off+ln <= len(f.buf) {
+			copy(f.buf[off:off+ln], spaces)
+		}
 		off += ln
 	}
 	return nil
+}
+
+func sameIdxs(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *Machine) upsertField(f *chanFile, slot fieldSlot) {
+	for i, old := range f.fields {
+		if old.name == slot.name && sameIdxs(old.idxs, slot.idxs) {
+			f.fields[i] = slot
+			return
+		}
+	}
+	f.fields = append(f.fields, slot)
+}
+
+func (m *Machine) putFieldVar(slot fieldSlot, s string) error {
+	return m.assign(&varRef{name: slot.name, indices: idxLits(slot.idxs)}, strValue(s))
+}
+
+func (m *Machine) getFieldVar(slot fieldSlot) string {
+	if len(slot.idxs) == 0 {
+		return m.strVal(m.getVar(slot.name))
+	}
+	v, err := m.getArray(slot.name, slot.idxs)
+	if err != nil {
+		return ""
+	}
+	return m.strVal(v)
 }
 
 func (m *Machine) unpackFields(f *chanFile) {
@@ -361,20 +426,20 @@ func (m *Machine) unpackFields(f *chanFile) {
 			end = len(f.buf)
 		}
 		if slot.start >= len(f.buf) {
-			m.setVar(slot.name, strValue(strings.Repeat(" ", slot.length)))
+			_ = m.putFieldVar(slot, strings.Repeat(" ", slot.length))
 			continue
 		}
 		chunk := f.buf[slot.start:end]
 		if len(chunk) < slot.length {
 			chunk = append(chunk, bytesOf(' ', slot.length-len(chunk))...)
 		}
-		m.setVar(slot.name, strValue(string(chunk)))
+		_ = m.putFieldVar(slot, string(chunk))
 	}
 }
 
 func (m *Machine) packFields(f *chanFile) {
 	for _, slot := range f.fields {
-		s := m.strVal(m.getVar(slot.name))
+		s := m.getFieldVar(slot)
 		m.placeField(f, slot, s, false)
 	}
 }
@@ -407,16 +472,16 @@ func (m *Machine) placeField(f *chanFile, slot fieldSlot, s string, right bool) 
 		f.buf = nb
 	}
 	copy(f.buf[slot.start:end], buf)
-	m.setVar(slot.name, strValue(string(buf)))
+	_ = m.putFieldVar(slot, string(buf))
 }
 
-func (m *Machine) fieldSlot(name string) (*chanFile, *fieldSlot) {
+func (m *Machine) fieldSlot(name string, idxs []int) (*chanFile, *fieldSlot) {
 	for _, f := range m.Files {
 		if f == nil {
 			continue
 		}
 		for i := range f.fields {
-			if f.fields[i].name == name {
+			if f.fields[i].name == name && sameIdxs(f.fields[i].idxs, idxs) {
 				return f, &f.fields[i]
 			}
 		}
@@ -431,7 +496,15 @@ func (m *Machine) doLRset(s stmt, right bool) error {
 	}
 	text := m.strVal(v)
 	name := s.target.name
-	if f, slot := m.fieldSlot(name); f != nil && slot != nil {
+	var idxs []int
+	if s.target != nil {
+		var err error
+		idxs, err = m.evalIndices(s.target.indices)
+		if err != nil {
+			return err
+		}
+	}
+	if f, slot := m.fieldSlot(name, idxs); f != nil && slot != nil {
 		m.placeField(f, *slot, text, right)
 		return nil
 	}

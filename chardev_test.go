@@ -344,6 +344,35 @@ func TestKeyboardGetPutChar(t *testing.T) {
 	}
 }
 
+func TestKeyboardGetStopsAtCR(t *testing.T) {
+	sh, err := NewShell(t.TempDir(), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh.Login("GUEST", "GUEST")
+	var out strings.Builder
+	sh.out = &out
+	sh.term = &quietTerm{bytes: []byte("X\n")}
+	deadline := time.Now().Add(3 * time.Second)
+	sh.Basic.IO.PollInterrupt = func() bool { return time.Now().After(deadline) }
+	src := `10 OPEN "KB:" AS FILE 1%
+20 FIELD #1%, K% AS Q$, 1% AS A$(K%) FOR K%=0% TO 4%
+30 GET #1%
+40 PRINT RECOUNT; ASCII(A$(0%)); ASCII(A$(1%))
+50 END
+`
+	if err := sh.Basic.LoadSource(src, "KBG"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sh.Basic.RunProgram(); err != nil {
+		t.Fatalf("run: %v\n%s", err, out.String())
+	}
+	got := strings.Fields(out.String())
+	if len(got) < 3 || got[0] != "2" || got[1] != "88" || got[2] != "13" {
+		t.Fatalf("keyboard GET at CR: %q", out.String())
+	}
+}
+
 func TestKeyboardGetWaitPoll(t *testing.T) {
 	sys, err := NewSystem(t.TempDir(), Config{MaxUsers: 4})
 	if err != nil {

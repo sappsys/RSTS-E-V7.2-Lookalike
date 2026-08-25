@@ -106,6 +106,8 @@ const (
 	opImp
 	opApprox
 	opDup
+	opPushInt
+	opFieldN
 )
 
 const (
@@ -384,5 +386,5 @@ func valueLit(v value) expr {
 	if v.isStr {
 		return strLit{v: v.str}
 	}
-	return numLit{v: v.num}
+	return numLit{v: v.num, isInt: v.isInt}
 }

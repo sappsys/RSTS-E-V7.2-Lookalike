@@ -405,6 +405,9 @@ func (rt *pRT) evalBin(e *pExpr) (pVal, error) {
 	case tkIn:
 		return pVal{typ: rt.prog.boolType, i: boolI(inSet(y, x.i))}, nil
 	case tkEq, tkNe, tkLt, tkLe, tkGt, tkGe:
+		if xt != nil && xt.kind == tySet {
+			return pVal{typ: rt.prog.boolType, i: boolI(setRel(e.tok, x, y))}, nil
+		}
 		cmp := compareVal(x, y)
 		ok := false
 		switch e.tok {
@@ -559,7 +562,10 @@ func (rt *pRT) lvalue(e *pExpr) (*pVal, error) {
 			return nil, err
 		}
 		if p.file != nil {
-			return &p.file.buffer, nil
+			return rt.fileBuffer(p), nil
+		}
+		if t := unwrapType(p.typ); t != nil && (t.kind == tyFile || t.kind == tyText) {
+			return rt.fileBuffer(p), nil
 		}
 		if p.ptr == nil || !p.ptr.live {
 			return nil, pasErr("nil pointer dereference", e.line, e.col)
@@ -880,6 +886,24 @@ func setSubset(a, b pVal) bool {
 		}
 	}
 	return true
+}
+
+func setRel(op ptokKind, a, b pVal) bool {
+	switch op {
+	case tkEq:
+		return setEq(a, b)
+	case tkNe:
+		return !setEq(a, b)
+	case tkLe:
+		return setSubset(a, b)
+	case tkGe:
+		return setSubset(b, a)
+	case tkLt:
+		return setSubset(a, b) && !setEq(a, b)
+	case tkGt:
+		return setSubset(b, a) && !setEq(a, b)
+	}
+	return false
 }
 
 func (rt *pRT) resolveCallee(sy *pSym, line, col int) (*pSym, *pFrame, error) {
@@ -1262,6 +1286,27 @@ type pFile struct {
 	elemType *pType
 }
 
+func (rt *pRT) fileBuffer(v *pVal) *pVal {
+	if v == nil {
+		return nil
+	}
+	if v.file == nil {
+		t := unwrapType(v.typ)
+		f := &pFile{name: "FILE.DAT"}
+		if t != nil && t.kind == tyFile {
+			f.elemType = t.elem
+			if f.elemType != nil {
+				f.buffer = zeroVal(f.elemType)
+			}
+		} else {
+			f.text = true
+			f.buffer = pVal{typ: rt.prog.charType}
+		}
+		v.file = f
+	}
+	return &v.file.buffer
+}
+
 func (rt *pRT) flushFiles() {
 	for name, f := range rt.files {
 		if f != nil && f.mode == 2 && rt.host.OpenWrite != nil {
@@ -1343,10 +1388,14 @@ func (rt *pRT) doWrite(args []*pExpr, nl bool) (pVal, error) {
 func formatPas(v pVal, width, dec int) string {
 	t := unwrapType(v.typ)
 	s := ""
+	trunc := false
 	switch {
 	case t != nil && t.kind == tyReal:
 		if dec >= 0 {
 			s = fmt.Sprintf("%.*f", dec, v.f)
+		} else if width > 0 {
+			s = formatRealExp(v.f, width)
+			width = 0
 		} else {
 			s = fmt.Sprintf("%g", v.f)
 		}
@@ -1356,19 +1405,44 @@ func formatPas(v pVal, width, dec int) string {
 		} else {
 			s = "FALSE"
 		}
+		trunc = true
 	case t != nil && t.kind == tyChar:
 		s = string(byte(v.i))
 	case t != nil && t.isPackedCharArray():
-		s = strings.TrimRight(packedString(v), " ")
-		if s == "" {
-			s = packedString(v)
-		}
+		s = packedString(v)
+		trunc = true
 	case t != nil && t.kind == tyEnum && v.i >= 0 && int(v.i) < len(t.enums):
 		s = t.enums[v.i]
+		trunc = true
 	default:
 		s = fmt.Sprintf("%d", v.i)
 	}
+	if trunc && width > 0 && width < len(s) {
+		s = s[:width]
+	}
 	if width > len(s) {
+		s = strings.Repeat(" ", width-len(s)) + s
+	}
+	return s
+}
+
+func formatRealExp(f float64, width int) string {
+	if width < 8 {
+		width = 8
+	}
+	expD := 2
+	frac := width - expD - 7
+	if frac < 1 {
+		frac = 1
+	}
+	sign := " "
+	g := f
+	if f < 0 || math.Signbit(f) && f != 0 {
+		sign = "-"
+		g = math.Abs(f)
+	}
+	s := fmt.Sprintf("%s%.*e", sign, frac, g)
+	if len(s) < width {
 		s = strings.Repeat(" ", width-len(s)) + s
 	}
 	return s
@@ -1483,6 +1557,7 @@ func (rt *pRT) doRead(args []*pExpr, ln bool) (pVal, error) {
 		if src.pos >= len(src.buf) || (src.pos < len(src.buf) && src.buf[src.pos] == '\n') {
 			src.eoln = true
 		}
+		rt.syncTextFlags(src)
 	}
 	if ln {
 		if src.pos < len(src.buf) {
@@ -1493,13 +1568,14 @@ func (rt *pRT) doRead(args []*pExpr, ln bool) (pVal, error) {
 			}
 		}
 		src.eoln = true
+		rt.syncTextFlags(src)
 	}
 	return pVal{}, nil
 }
 
 func skipWS(s string) string {
 	i := 0
-	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r') {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n' || s[i] == '\f' || s[i] == '\v') {
 		i++
 	}
 	return s[i:]
@@ -1552,43 +1628,127 @@ func (rt *pRT) doOpen(args []*pExpr, rewrite bool) (pVal, error) {
 			name = strings.TrimSpace(v.s)
 		}
 	}
-	f := &pFile{text: true, name: name}
-	if u := unwrapType(args[0].typ); u != nil && u.kind == tyFile {
+	if err := rt.openPascalFile(lv, name, rewrite); err != nil {
+		return pVal{}, err
+	}
+	return pVal{}, nil
+}
+
+// openPascalFile implements RESET/REWRITE on a file variable.
+// Local files (and VAR parameters) share the variable's file object, so
+// RESET after REWRITE reads what was written even when the formal name
+// differs from the actual. A missing host file is an empty local file.
+func (rt *pRT) openPascalFile(lv *pVal, fname string, rewrite bool) error {
+	if lv == nil {
+		return pasErr("file expected", 0, 0)
+	}
+	if fname == "" {
+		fname = "FILE.DAT"
+	}
+	if !rewrite && lv.file != nil && (lv.file == rt.in || strings.EqualFold(lv.file.name, "INPUT")) {
+		lv.file.pos = 0
+		lv.file.eof = false
+		lv.file.eoln = false
+		return nil
+	}
+
+	f := &pFile{text: true, name: fname}
+	u := unwrapType(lv.typ)
+	if u != nil && u.kind == tyFile {
 		f.text = false
 		f.elemType = u.elem
+		if f.elemType != nil {
+			f.buffer = zeroVal(f.elemType)
+		}
+	} else if lv.file != nil && !lv.file.text {
+		f.text = false
+		f.elemType = lv.file.elemType
 		if f.elemType != nil {
 			f.buffer = zeroVal(f.elemType)
 		}
 	} else {
 		f.buffer = pVal{typ: rt.prog.charType}
 	}
+
 	if rewrite {
 		f.mode = 2
 		f.eof = true
+		if lv.file != nil && lv.file.name != "" {
+			f.name = lv.file.name
+		}
 	} else {
 		f.mode = 1
-		if f.text {
-			if rt.host.OpenRead != nil {
-				body, err := rt.host.OpenRead(name)
-				if err != nil {
-					return pVal{}, err
+		old := lv.file
+		switched := false
+		if old != nil && old != rt.in && old != rt.out {
+			if old.text {
+				body := old.body
+				if old.mode == 2 {
+					body = old.w.String()
+				} else if body == "" {
+					body = old.buf
 				}
+				f.text = true
 				f.body = body
-				f.r = bufio.NewReader(strings.NewReader(body))
 				f.buf = body
+				f.pos = 0
+				f.eof = false
+				f.eoln = false
+				if body != "" {
+					f.r = bufio.NewReader(strings.NewReader(body))
+				}
+				f.name = old.name
+				f.buffer = pVal{typ: rt.prog.charType}
+				switched = true
+			} else {
+				f.text = false
+				f.elems = old.elems
+				f.epos = 0
+				f.elemType = old.elemType
+				f.name = old.name
+				if f.elemType != nil {
+					f.buffer = zeroVal(f.elemType)
+				}
+				switched = true
 			}
+		}
+		if !switched && f.text {
+			body := ""
+			if rt.host.OpenRead != nil {
+				if b, err := rt.host.OpenRead(fname); err == nil {
+					body = b
+				} else if old != nil && old.name != "" && old.name != fname {
+					if b, err := rt.host.OpenRead(old.name); err == nil {
+						body = b
+					}
+				}
+			} else if old := rt.files[fname]; old != nil && old.text {
+				body = old.buf
+				if body == "" {
+					body = old.w.String()
+				}
+			}
+			f.body = body
+			f.buf = body
+			if body != "" {
+				f.r = bufio.NewReader(strings.NewReader(body))
+			}
+		} else if !switched && !f.text {
+			if old := rt.files[fname]; old != nil && !old.text {
+				f.elems = old.elems
+				f.epos = 0
+				f.elemType = old.elemType
+			}
+		}
+		if f.text {
 			rt.fillTextBuffer(f)
-		} else if old := rt.files[name]; old != nil && !old.text {
-			f.elems = old.elems
-			f.epos = 0
-			rt.fillTypedBuffer(f)
 		} else {
-			f.eof = true
+			rt.fillTypedBuffer(f)
 		}
 	}
 	lv.file = f
-	rt.files[name] = f
-	return pVal{}, nil
+	rt.files[f.name] = f
+	return nil
 }
 
 func (rt *pRT) fillTextBuffer(f *pFile) {
@@ -1608,6 +1768,26 @@ func (rt *pRT) fillTextBuffer(f *pFile) {
 	f.buffer = pVal{typ: rt.prog.charType, i: int64(ch), s: string(ch)}
 	f.eoln = ch == '\n'
 	f.eof = false
+}
+
+func (rt *pRT) syncTextFlags(f *pFile) {
+	if f == nil || !f.text {
+		return
+	}
+	if f.pos >= len(f.buf) {
+		if f == rt.in {
+			if err := rt.refill(f); err != nil {
+				f.eof = true
+				f.eoln = true
+			}
+			return
+		}
+		f.eof = true
+		f.eoln = true
+		return
+	}
+	f.eof = false
+	f.eoln = f.buf[f.pos] == '\n'
 }
 
 func (rt *pRT) fillTypedBuffer(f *pFile) {

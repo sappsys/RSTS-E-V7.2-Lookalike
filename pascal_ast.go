@@ -179,6 +179,7 @@ type pBlock struct {
 	decl   pDecl
 	body   *pStmt
 	nslot  int
+	Parent *pBlock
 }
 
 type pProgram struct {

@@ -129,10 +129,11 @@ const (
 )
 
 type token struct {
-	kind tokKind
-	num  float64
-	text string
-	pos  int
+	kind  tokKind
+	num   float64
+	isInt bool
+	text  string
+	pos   int
 }
 
 func tokenize(text string) ([]token, error) {
@@ -315,7 +316,7 @@ func (t *tokenizer) readNumber() (token, error) {
 	if integer {
 		v = float64(int(v))
 	}
-	return token{kind: tokNumber, num: v, pos: pos}, nil
+	return token{kind: tokNumber, num: v, isInt: integer, pos: pos}, nil
 }
 
 func (t *tokenizer) readIdent() token {

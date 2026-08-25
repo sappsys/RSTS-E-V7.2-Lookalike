@@ -100,6 +100,7 @@ Options:
 # disk        = "./disk"    # or $RSTS_DISK
 # guest       = false
 # login       = ""          # console auto-login name
+# limit_iterations = false  # ?Too many iterations cap (off: Ctrl-C)
 ```
 
 ## Serial lines
@@ -582,7 +583,7 @@ Extensions beyond ISO 7185: `OTHERWISE` in `CASE`, case labels `1..n` (ISO 10206
 
 Not implemented: packed bit-fields, UCSD `USES`/`UNIT`, variant fields overlaying the same storage.
 
-Guest `[100,100]` has `HELLO.PAS`, `FACT.PAS`, and Pascal games `BAGELS`, `HAMURA`, `HUNT`, `MAZE`, `CHOMP`, `CRAPS`. `RUN BAGELS` or `RUN HELLO.PAS`.
+Guest `[100,100]` has `HELLO.PAS`, `FACT.PAS`, Jensen/Wirth `ROMAN`, `QSORT`, BYTE sieve `PRIME`, and Pascal games `BAGELS`, `HAMURA`, `HUNT`, `MAZE`, `CHOMP`, `CRAPS`. `RUN BAGELS` or `RUN HELLO.PAS`. The ISO 7185 PAT/PRT corpus from Pascal-P5 is in `testdata/pascal/` (not on the guest disk).
 
 ## COMPILE and bytecode
 

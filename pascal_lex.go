@@ -86,8 +86,7 @@ var pasKeywords = map[string]ptokKind{
 	"DOWNTO": tkDownto, "WITH": tkWith, "GOTO": tkGoto, "LABEL": tkLabel,
 	"PACKED": tkPacked, "ARRAY": tkArray, "RECORD": tkRecord, "SET": tkSet,
 	"FILE": tkFile, "NIL": tkNil, "NOT": tkNot, "AND": tkAnd, "OR": tkOr,
-	"IN": tkIn, "DIV": tkDiv, "MOD": tkMod, "FORWARD": tkForward,
-	"OTHERWISE": tkOtherwise, "TRUE": tkTrue, "FALSE": tkFalse,
+	"IN": tkIn, "DIV": tkDiv, "MOD": tkMod,
 }
 
 type ptok struct {
@@ -213,13 +212,20 @@ func (l *pLex) next() {
 		case '=':
 			tok.kind = tkEq
 		case '(':
-			tok.kind = tkLParen
+			if l.peekByte() == '.' {
+				l.take()
+				tok.kind = tkLBrack
+			} else {
+				tok.kind = tkLParen
+			}
 		case ')':
 			tok.kind = tkRParen
 		case '[':
 			tok.kind = tkLBrack
 		case ']':
 			tok.kind = tkRBrack
+		case '@':
+			tok.kind = tkCaret
 		case ',':
 			tok.kind = tkComma
 		case ';':
@@ -252,10 +258,14 @@ func (l *pLex) next() {
 				tok.kind = tkGt
 			}
 		case '.':
-			if l.peekByte() == '.' {
+			switch l.peekByte() {
+			case '.':
 				l.take()
 				tok.kind = tkDotDot
-			} else {
+			case ')':
+				l.take()
+				tok.kind = tkRBrack
+			default:
 				tok.kind = tkDot
 			}
 		default:

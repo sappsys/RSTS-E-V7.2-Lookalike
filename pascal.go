@@ -8,7 +8,9 @@ import (
 // Pascal is ISO 7185:1990 / ANSI/IEEE 770X3.97-1983 (Level 1: conformant
 // arrays). It is parsed, type-checked and compiled to private .PAC
 // bytecode here; it is not a PDP-11 .TSK. Packed is a representation
-// hint except packed array of char, which is a string type. Extensions:
+// hint except packed array of char, which is a string type. ISO 6.1.9
+// alternatives @, (. and .) are accepted. FORWARD is a directive, not a
+// reserved word; TRUE and FALSE are predefined constants. Extensions:
 // OTHERWISE and 1..n case constants (ISO 10206), and shorter string
 // constants are space-padded on assignment. UCSD USES/UNIT and packed
 // bit-fields are not implemented.

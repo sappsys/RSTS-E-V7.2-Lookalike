@@ -18,34 +18,22 @@ func formatUsing(format string, vals []value) (string, error) {
 		}
 		if isUsingNumericStart(format, i) {
 			field, next := scanNumericField(format, i)
-			if vi >= len(vals) {
-				return "", basicErr("PRINT USING")
-			}
-			b.WriteString(formatNumericField(field, vals[vi]))
-			vi++
+			b.WriteString(formatNumericField(field, usingVal(vals, &vi, false)))
 			i = next
 			continue
 		}
 		if format[i] == '!' {
-			if vi >= len(vals) {
-				return "", basicErr("PRINT USING")
-			}
-			s := valueString(vals[vi])
+			s := valueString(usingVal(vals, &vi, true))
 			if s == "" {
 				b.WriteByte(' ')
 			} else {
 				b.WriteByte(s[0])
 			}
-			vi++
 			i++
 			continue
 		}
 		if format[i] == '&' {
-			if vi >= len(vals) {
-				return "", basicErr("PRINT USING")
-			}
-			b.WriteString(valueString(vals[vi]))
-			vi++
+			b.WriteString(valueString(usingVal(vals, &vi, true)))
 			i++
 			continue
 		}
@@ -59,17 +47,13 @@ func formatUsing(format string, vals []value) (string, error) {
 				width = j - i + 1
 				j++
 			}
-			if vi >= len(vals) {
-				return "", basicErr("PRINT USING")
-			}
-			s := valueString(vals[vi])
+			s := valueString(usingVal(vals, &vi, true))
 			if len(s) > width {
 				s = s[:width]
 			} else {
 				s = padRight(s, width)
 			}
 			b.WriteString(s)
-			vi++
 			i = j
 			continue
 		}
@@ -77,6 +61,18 @@ func formatUsing(format string, vals []value) (string, error) {
 		i++
 	}
 	return b.String(), nil
+}
+
+func usingVal(vals []value, vi *int, str bool) value {
+	if *vi < len(vals) {
+		v := vals[*vi]
+		*vi++
+		return v
+	}
+	if str {
+		return strValue("")
+	}
+	return numValue(0)
 }
 
 func valueString(v value) string {

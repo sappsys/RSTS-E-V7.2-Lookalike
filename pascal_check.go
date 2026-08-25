@@ -80,7 +80,8 @@ func (c *pChecker) push() {
 func (c *pChecker) pop() { c.scope = c.scope.parent }
 
 func (c *pChecker) lookup(name string) *pSym {
-	for _, w := range c.withs {
+	for i := len(c.withs) - 1; i >= 0; i-- {
+		w := c.withs[i]
 		if w != nil && w.kind == tyRecord {
 			for _, f := range w.fields {
 				if f.name == name {
@@ -155,12 +156,7 @@ func (c *pChecker) checkBlock(b *pBlock) error {
 	for _, pr := range b.decl.procs {
 		c.declProcHeader(pr)
 	}
-	for _, pr := range b.decl.procs {
-		if pr.fwd || pr.block == nil {
-			continue
-		}
-		c.checkProcBody(pr)
-	}
+	c.checkNestedProcs(b)
 	c.checkStmts(b)
 	return c.err
 }
@@ -303,14 +299,34 @@ func (c *pChecker) checkBlockInner(b *pBlock) error {
 	for _, pr := range b.decl.procs {
 		c.declProcHeader(pr)
 	}
-	for _, pr := range b.decl.procs {
-		if pr.fwd || pr.block == nil {
-			continue
-		}
-		c.checkProcBody(pr)
-	}
+	c.checkNestedProcs(b)
 	c.checkStmts(b)
 	return c.err
+}
+
+func (c *pChecker) checkNestedProcs(b *pBlock) {
+	savedOK := c.okLabs
+	c.okLabs = copyLabSet(savedOK)
+	if b != nil {
+		for _, lab := range b.labels {
+			c.okLabs[lab] = true
+		}
+		for _, pr := range b.decl.procs {
+			if pr.fwd || pr.block == nil {
+				continue
+			}
+			c.checkProcBody(pr)
+		}
+	}
+	c.okLabs = savedOK
+}
+
+func copyLabSet(src map[int64]bool) map[int64]bool {
+	dst := map[int64]bool{}
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
 }
 
 func (c *pChecker) checkStmts(b *pBlock) {
@@ -342,7 +358,7 @@ func (c *pChecker) resolveGotos() {
 		}
 		at, ok := c.labAt[g.lab]
 		if !ok {
-			c.fail("undefined label", g.line, g.col)
+			// Declared in an enclosing block: non-local GOTO.
 			continue
 		}
 		if !nestPrefix(at, g.path) {
@@ -444,14 +460,10 @@ func (c *pChecker) resolveType(r *pTypeRef) *pType {
 		}
 		return &pType{kind: tyFile, elem: c.resolveType(r.fileElem)}
 	case trPointer:
-		t := &pType{kind: tyPointer, ptrName: r.ptrTo.name}
+		t := &pType{kind: tyPointer}
 		if r.ptrTo != nil && r.ptrTo.kind == trNamed {
-			if sy := c.lookup(r.ptrTo.name); sy != nil && sy.kind == skType {
-				t.ptrTo = sy.typ
-			} else {
-				t.ptrName = r.ptrTo.name
-				c.ptrs = append(c.ptrs, t)
-			}
+			t.ptrName = r.ptrTo.name
+			c.ptrs = append(c.ptrs, t)
 		} else if r.ptrTo != nil {
 			t.ptrTo = c.resolveType(r.ptrTo)
 		}
@@ -860,7 +872,17 @@ func (c *pChecker) checkExpr(e *pExpr) {
 		e.sym = sy
 		e.typ = sy.typ
 		if sy.kind == skStd {
-			e.typ = c.intType
+			e.op = exCall
+			e.typ = c.stdType(sy.std, e)
+			return
+		}
+		if sy.kind == skFunc && (c.curFn == nil || sy.proc != c.curFn) {
+			e.op = exCall
+			e.typ = sy.ret
+			if e.typ == nil {
+				e.typ = c.intType
+			}
+			return
 		}
 		if sy.kind == skFunc && c.curFn != nil && sy.proc == c.curFn {
 			// function name as result variable
@@ -952,6 +974,12 @@ func (c *pChecker) checkExpr(e *pExpr) {
 		c.checkExpr(e.y)
 		e.typ = e.x.typ
 	}
+	if e.width != nil {
+		c.checkExpr(e.width)
+	}
+	if e.prec != nil {
+		c.checkExpr(e.prec)
+	}
 }
 
 func (c *pChecker) checkCall(e *pExpr) {
@@ -959,9 +987,11 @@ func (c *pChecker) checkCall(e *pExpr) {
 	if e.x != nil {
 		c.checkExpr(e.x)
 	}
-	if c.curFn != nil && e.name == c.curFn.name {
-		if c.curFn.sym != nil {
-			sy = c.curFn.sym
+	if c.curFn != nil && e.name == c.curFn.name && e.op == exCall {
+		if sy == nil || sy == c.curFn.sym || sy.kind == skVar {
+			if c.curFn.sym != nil {
+				sy = c.curFn.sym
+			}
 		}
 	}
 	if sy == nil && e.op == exCall && e.name != "" {

@@ -32,6 +32,10 @@ func (p *pParser) got(k ptokKind) bool {
 	return false
 }
 
+func (p *pParser) atOtherwise() bool {
+	return p.lx.tok.kind == tkOtherwise || (p.lx.tok.kind == tkIdent && p.lx.tok.lit == "OTHERWISE")
+}
+
 func (p *pParser) want(k ptokKind, msg string) {
 	if !p.got(k) {
 		p.fail(msg)
@@ -152,7 +156,8 @@ func (p *pParser) parseProc() *pProcDecl {
 		}
 	}
 	p.want(tkSemi, "; expected")
-	if p.got(tkForward) {
+	if p.lx.tok.kind == tkIdent && p.lx.tok.lit == "FORWARD" {
+		p.lx.next()
 		d.fwd = true
 		p.want(tkSemi, "; expected")
 		return d
@@ -422,18 +427,19 @@ func (p *pParser) parseStmt() *pStmt {
 		s.kind = pstCase
 		s.cond = p.parseExpr()
 		p.want(tkOf, "OF expected")
-		for p.lx.tok.kind != tkEnd && p.lx.tok.kind != tkOtherwise && p.lx.tok.kind != tkEOF {
+		for p.lx.tok.kind != tkEnd && p.lx.tok.kind != tkEOF && !p.atOtherwise() {
 			arm := pCaseArm{}
 			arm.consts = p.parseLabelList()
 			p.want(tkColon, ": expected")
 			arm.body = p.parseStmt()
 			s.arms = append(s.arms, arm)
-			if p.lx.tok.kind == tkEnd || p.lx.tok.kind == tkOtherwise {
+			if p.lx.tok.kind == tkEnd || p.atOtherwise() {
 				break
 			}
 			p.got(tkSemi)
 		}
-		if p.got(tkOtherwise) {
+		if p.atOtherwise() {
+			p.lx.next()
 			p.got(tkColon)
 			s.other = p.parseStmt()
 		}

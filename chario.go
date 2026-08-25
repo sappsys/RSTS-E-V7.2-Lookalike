@@ -71,6 +71,13 @@ func (m *Machine) doGetChar(f *chanFile) error {
 		}
 		f.buf[got] = b
 		got++
+		if b == '\n' {
+			b = '\r'
+			f.buf[got-1] = b
+		}
+		if b == '\r' {
+			break
+		}
 	}
 	for i := got; i < len(f.buf); i++ {
 		f.buf[i] = 0

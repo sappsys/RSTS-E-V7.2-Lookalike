@@ -3,6 +3,7 @@ package rsts
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +60,15 @@ func TestExpressions(t *testing.T) {
 	}
 	if got := strings.TrimSpace(immediate(t, `PRINT 7\2`)); got != "3" {
 		t.Fatalf("idiv: %q", got)
+	}
+	if got := strings.TrimSpace(immediate(t, "PRINT 7%/2%")); got != "3" {
+		t.Fatalf("int /: %q", got)
+	}
+	if got := strings.TrimSpace(immediate(t, "PRINT 7/2")); got != "3.5" {
+		t.Fatalf("float /: %q", got)
+	}
+	if got := strings.TrimSpace(immediate(t, "PRINT 15%/6%*6%")); got != "12" {
+		t.Fatalf("divisibility idiom: %q", got)
 	}
 	if got := strings.TrimSpace(immediate(t, "PRINT (2+3)^2")); got != "25" {
 		t.Fatalf("pow: %q", got)
@@ -187,6 +197,9 @@ func TestFileSystem(t *testing.T) {
 	}
 	if ppn != "100,100" || len(infos) != 1 || infos[0].Name != "HELLO.BAS" {
 		t.Fatalf("list: %s %#v", ppn, infos)
+	}
+	if infos[0].Alloc < 1 {
+		t.Fatalf("list alloc is 0: %#v", infos[0])
 	}
 	listing := FormatDir("SY:", ppn, infos)
 	if !strings.Contains(listing, "HELLO") {
@@ -451,6 +464,38 @@ func TestDirListingColumnsAlign(t *testing.T) {
 	}
 }
 
+func TestDirAllocColumnUsesBlocks(t *testing.T) {
+	when := time.Date(2026, time.August, 18, 9, 5, 0, 0, time.Local)
+	infos := []FileInfo{
+		{Name: "HELLO.BAS", Size: 1024, Prot: 60, Modified: when},
+	}
+	want := strconv.Itoa(infos[0].Blocks())
+	if want == "0" {
+		t.Fatal("test file would still show 0 blocks")
+	}
+	for _, which := range []string{"A", "FA", "FAC"} {
+		listing := FormatDirCols("SY:", "1,2", infos, true, which)
+		found := false
+		for _, line := range strings.Split(listing, "\n") {
+			if !strings.Contains(line, "HELLO") || strings.Contains(line, "Alloc") || strings.Contains(line, "Total") {
+				continue
+			}
+			fields := strings.Fields(line)
+			fromEnd := 1
+			if which == "FAC" {
+				fromEnd = 2
+			}
+			if fields[len(fields)-fromEnd] != want {
+				t.Errorf("%s alloc %q, want %s\n%s", which, line, want, listing)
+			}
+			found = true
+		}
+		if !found {
+			t.Errorf("%s missing HELLO:\n%s", which, listing)
+		}
+	}
+}
+
 func mustSpec(t *testing.T, s string) FileSpec {
 	t.Helper()
 	spec, err := ParseFileSpec(s, "")
@@ -459,3 +504,68 @@ func mustSpec(t *testing.T, s string) FileSpec {
 	}
 	return spec
 }
+
+// REDUCE, GCF, FRACAD and the rest of Huntsman's drills pick a random
+// integer with V3%=V3%-V3%/V2%*V2%+V% and test divisibility with
+// A%/B%*B%=A%. Both need integer / of two % values.
+func TestIntegerModuloIdiom(t *testing.T) {
+	out := strings.TrimSpace(runProgram(t, `10 A%=7%:B%=5%
+20 PRINT A%-A%/B%*B%
+30 IF 15%/5%*5%=15% THEN PRINT "YES" ELSE PRINT "NO"
+40 IF 15%/6%*6%=15% THEN PRINT "DIV" ELSE PRINT "NODIV"
+50 END
+`))
+	if out != "2\n YES\n NODIV" && out != "2\nYES\nNODIV" {
+		// PRINT of integers may have a leading space.
+		got := strings.Fields(out)
+		want := []string{"2", "YES", "NODIV"}
+		if len(got) != 3 || got[0] != "2" || got[1] != "YES" || got[2] != "NODIV" {
+			t.Fatalf("modulo idiom: %q", out)
+		}
+		_ = want
+	}
+}
+
+func TestHuntsmanFNRNotStuckAtMin(t *testing.T) {
+	out := runProgram(t, `10 DEF FNR%(V%,V1%)
+20 V2%=V1%-V%+1%:V3%=INT(1000%*RND):V3%=V3%-V3%/V2%*V2%+V%:FNR%=V3%
+30 FNEND
+40 S%=0%
+50 FOR I%=1% TO 80%
+60 A%=FNR%(2%,12%)
+70 IF A%<2% OR A%>12% THEN PRINT "RANGE": STOP
+80 IF A%<>2% THEN S%=-1%
+90 NEXT I%
+100 IF S%=0% THEN PRINT "STUCK" ELSE PRINT "OK"
+110 END
+`)
+	if !strings.Contains(out, "OK") {
+		t.Fatalf("FNR%% stayed at the minimum (integer / is still floating):\n%s", out)
+	}
+	if strings.Contains(out, "STUCK") || strings.Contains(out, "RANGE") {
+		t.Fatalf("FNR%%: %q", out)
+	}
+}
+
+func TestReduceLine1315Terminates(t *testing.T) {
+	src := `10 DEF FNR%(V%,V1%)
+20 V2%=V1%-V%+1%:V3%=INT(1000%*RND):V3%=V3%-V3%/V2%*V2%+V%:FNR%=V3%
+30 FNEND
+40 DEF FNC%(V%,V1%)
+50 E9%=1%:D5%=0%
+60 D5%=D5%+2%:D5%=3% IF D5%=4%:IF D5%>V% OR D5%>V1% THEN FNC%=E9%:GOTO 90
+70 IF V%/D5%*D5%=V% AND V1%/D5%*D5%=V1% THEN E9%=E9%*D5%:V%=V%/D5%:V1%=V1%/D5%:GOTO 70
+80 GOTO 60
+90 FNEND
+100 H%=2%:I%=39%:R%=FNR%(1%,5%)
+110 A%=FNR%(H%,I%):B3%=FNR%(H%,I%):GOTO 110 IF FNC%(A%,B3%)<1%
+120 GOTO 110 IF R%<>5% AND A%=B3%
+130 PRINT "REDUCE!"
+140 END
+`
+	out := runProgram(t, src)
+	if !strings.Contains(out, "REDUCE!") {
+		t.Fatalf("line 1315 retry never finished: %q", out)
+	}
+}
+

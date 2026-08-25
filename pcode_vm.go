@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-const pcodeMaxOps = 10_000_000
+const pcodeMaxOps = 200_000_000
 
 type pforFrame struct {
 	name   string
@@ -104,7 +104,10 @@ func (vm *pvm) run() error {
 	ops := 0
 	for m.running {
 		ops++
-		if ops > pcodeMaxOps {
+		if m.maxOps > 0 && ops > m.maxOps {
+			return ErrInterrupt
+		}
+		if m.limitIterations && ops > pcodeMaxOps {
 			return m.err("Too many iterations")
 		}
 		if m.intr.Load() {
@@ -113,7 +116,7 @@ func (vm *pvm) run() error {
 			}
 			continue
 		}
-		if ops&1023 == 0 && m.IO.PollInterrupt != nil && m.IO.PollInterrupt() {
+		if ops&63 == 0 && m.IO.PollInterrupt != nil && m.IO.PollInterrupt() {
 			m.intr.Store(true)
 			if err := vm.handleInterrupt(); err != nil {
 				return err
@@ -157,6 +160,9 @@ func (vm *pvm) step(op byte) error {
 		return nil
 	case opPushNum:
 		vm.push(numValue(vm.img.Nums[vm.u16()]))
+		return nil
+	case opPushInt:
+		vm.push(intValue(vm.img.Nums[vm.u16()]))
 		return nil
 	case opPushStr:
 		vm.push(strValue(vm.str()))
@@ -239,7 +245,11 @@ func (vm *pvm) step(op byte) error {
 		if err != nil {
 			return err
 		}
-		vm.push(numValue(-x))
+		if v.isInt {
+			vm.push(intValue(-x))
+		} else {
+			vm.push(numValue(-x))
+		}
 		return nil
 	case opPos:
 		v, err := vm.pop()
@@ -250,7 +260,11 @@ func (vm *pvm) step(op byte) error {
 		if err != nil {
 			return err
 		}
-		vm.push(numValue(x))
+		if v.isInt {
+			vm.push(intValue(x))
+		} else {
+			vm.push(numValue(x))
+		}
 		return nil
 	case opCall:
 		return vm.call()
@@ -566,7 +580,12 @@ func (vm *pvm) step(op byte) error {
 			}
 		}
 		vm.pc = fr.retIP
-		vm.push(v)
+		name := fr.params[len(fr.params)-1]
+		cv, err := m.coerceVar(name, v)
+		if err != nil {
+			return err
+		}
+		vm.push(cv)
 		return nil
 	case opChangeStr:
 		from := vm.str()
@@ -621,6 +640,32 @@ func (vm *pvm) step(op byte) error {
 		for i := 0; i < n; i++ {
 			st.fields = append(st.fields, fieldItem{length: numLit{v: lens[i]}, name: names[i]})
 		}
+		return m.doField(st)
+	case opFieldN:
+		n := int(vm.u8())
+		names := make([]string, n)
+		nidx := make([]int, n)
+		for i := 0; i < n; i++ {
+			names[i] = vm.str()
+			nidx[i] = int(vm.u8())
+		}
+		items := make([]fieldItem, n)
+		for i := n - 1; i >= 0; i-- {
+			idxs, err := vm.popIdx(nidx[i])
+			if err != nil {
+				return err
+			}
+			ln, err := vm.popNum()
+			if err != nil {
+				return err
+			}
+			items[i] = fieldItem{length: numLit{v: ln}, name: names[i], indices: idxLits(idxs)}
+		}
+		ch, err := vm.popNum()
+		if err != nil {
+			return err
+		}
+		st := stmt{kind: stField, hasChan: true, channel: numLit{v: ch}, fields: items}
 		return m.doField(st)
 	case opLset, opRset:
 		name := vm.str()
@@ -938,7 +983,11 @@ func (vm *pvm) call() error {
 			}
 		}
 		for i, p := range fn.Params {
-			vm.m.vars[p] = args[i]
+			cv, err := vm.m.coerceVar(p, args[i])
+			if err != nil {
+				return err
+			}
+			vm.m.vars[p] = cv
 		}
 		vm.calls = append(vm.calls, fr)
 		vm.pc = fn.IP
@@ -967,7 +1016,7 @@ func (vm *pvm) forBegin() error {
 	if err != nil {
 		return err
 	}
-	vm.m.setVar(name, numValue(start))
+	vm.m.setVar(name, vm.m.typedNum(name, start))
 	should := start <= end
 	if step < 0 {
 		should = start >= end
@@ -1006,7 +1055,7 @@ func (vm *pvm) forNext() error {
 		return err
 	}
 	cur += fr.step
-	vm.m.setVar(fr.name, numValue(cur))
+	vm.m.setVar(fr.name, vm.m.typedNum(fr.name, cur))
 	cont := cur <= fr.end
 	if fr.step < 0 {
 		cont = cur >= fr.end

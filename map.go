@@ -69,7 +69,7 @@ func (m *Machine) doMap(s stmt) error {
 		if slot.typ == "STRING" || strings.HasSuffix(slot.name, "$") {
 			m.setVar(slot.name, strValue(strings.Repeat(" ", slot.length)))
 		} else {
-			m.setVar(slot.name, numValue(0))
+			m.setVar(slot.name, m.typedNum(slot.name, 0))
 		}
 	}
 	return nil

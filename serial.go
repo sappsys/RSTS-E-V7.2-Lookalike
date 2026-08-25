@@ -38,6 +38,7 @@ type serialTerm struct {
 	fill    int
 	tab     bool
 	form    bool
+	kicked  bool
 	speed   int
 }
 
@@ -106,6 +107,35 @@ func (t *serialTerm) writeBytes(p []byte, always bool) (int, error) {
 	return len(p), nil
 }
 
+func (t *serialTerm) InterruptRead() {
+	t.mu.Lock()
+	t.kicked = true
+	t.mu.Unlock()
+	if t.f != nil {
+		_ = t.f.SetReadDeadline(time.Now())
+	}
+}
+
+func (t *serialTerm) ClearKick() {
+	t.mu.Lock()
+	t.kicked = false
+	t.mu.Unlock()
+	if t.f != nil {
+		_ = t.f.SetReadDeadline(time.Time{})
+	}
+}
+
+func (t *serialTerm) takeKick() bool {
+	t.mu.Lock()
+	hit := t.kicked
+	t.kicked = false
+	t.mu.Unlock()
+	if hit && t.f != nil {
+		_ = t.f.SetReadDeadline(time.Time{})
+	}
+	return hit
+}
+
 // ReadByte returns the next byte from the line, taking anything
 // PollInterrupt has already pulled off it first.
 func (t *serialTerm) ReadByte() (byte, error) {
@@ -119,7 +149,13 @@ func (t *serialTerm) ReadByte() (byte, error) {
 	t.mu.Unlock()
 	var buf [1]byte
 	for {
+		if t.takeKick() {
+			return 0, ErrInterrupt
+		}
 		n, err := t.f.Read(buf[:])
+		if t.takeKick() {
+			return 0, ErrInterrupt
+		}
 		if n > 0 {
 			if t.skipNL {
 				t.skipNL = false
@@ -188,6 +224,9 @@ func (t *serialTerm) GetByte(wait time.Duration) (byte, error) {
 		b := t.pending[0]
 		t.pending = t.pending[1:]
 		t.mu.Unlock()
+		if b == 3 {
+			return 0, ErrInterrupt
+		}
 		return b, nil
 	}
 	t.mu.Unlock()
@@ -200,6 +239,9 @@ func (t *serialTerm) GetByte(wait time.Duration) (byte, error) {
 				if buf[0] == '\n' || buf[0] == 0 {
 					return t.GetByte(0)
 				}
+			}
+			if buf[0] == 3 {
+				return 0, ErrInterrupt
 			}
 			return buf[0], nil
 		}
@@ -219,9 +261,15 @@ func (t *serialTerm) GetByte(wait time.Duration) (byte, error) {
 				return t.GetByte(wait)
 			}
 		}
+		if buf[0] == 3 {
+			return 0, ErrInterrupt
+		}
 		return buf[0], nil
 	}
 	if err != nil {
+		if t.takeKick() {
+			return 0, ErrInterrupt
+		}
 		if os.IsTimeout(err) {
 			return 0, errWaitTimeout
 		}

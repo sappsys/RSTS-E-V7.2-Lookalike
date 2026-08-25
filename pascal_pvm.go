@@ -1,7 +1,6 @@
 package rsts
 
 import (
-	"bufio"
 	"fmt"
 	"io"
 	"math"
@@ -132,7 +131,11 @@ func (vm *pVM) step(in pacInst) error {
 			return err
 		}
 		if p.file != nil {
-			vm.pushAddr(&p.file.buffer)
+			vm.pushAddr(vm.rt.fileBuffer(p))
+			break
+		}
+		if t := unwrapType(p.typ); t != nil && (t.kind == tyFile || t.kind == tyText) {
+			vm.pushAddr(vm.rt.fileBuffer(p))
 			break
 		}
 		if p.ptr == nil || !p.ptr.live {
@@ -222,6 +225,13 @@ func (vm *pVM) step(in pacInst) error {
 		}
 		vm.push(v)
 	case poJmp:
+		if in.I > 0 {
+			for vm.rt.fp != nil && vm.rt.fp.level > int(in.I) {
+				if err := vm.unwindFrame(); err != nil {
+					return err
+				}
+			}
+		}
 		vm.popWiths(int(in.B))
 		vm.ip = int(in.A)
 	case poJz:
@@ -550,6 +560,20 @@ func (vm *pVM) bindConf(fr *pFrame, pm pacParamInfo, t *pType) {
 	}
 }
 
+func (vm *pVM) unwindFrame() error {
+	if len(vm.calls) == 0 {
+		return nil
+	}
+	top := vm.calls[len(vm.calls)-1]
+	vm.calls = vm.calls[:len(vm.calls)-1]
+	extra := len(vm.rt.withs) - top.withMark
+	if extra > 0 {
+		vm.rt.popWith(extra)
+	}
+	vm.rt.fp = top.fp
+	return nil
+}
+
 func (vm *pVM) ret() error {
 	if len(vm.calls) == 0 {
 		vm.ip = len(vm.img.Code)
@@ -638,6 +662,9 @@ func (vm *pVM) bin(op ptokKind, x, y pVal, line int) (pVal, error) {
 	case tkIn:
 		return pVal{typ: vm.rt.prog.boolType, i: boolI(inSet(y, x.i))}, nil
 	case tkEq, tkNe, tkLt, tkLe, tkGt, tkGe:
+		if xt != nil && xt.kind == tySet {
+			return pVal{typ: vm.rt.prog.boolType, i: boolI(setRel(op, x, y))}, nil
+		}
 		cmp := compareVal(x, y)
 		ok := false
 		switch op {
@@ -735,6 +762,9 @@ func (vm *pVM) std(name string, n, line int) error {
 			src = rt.in
 		}
 		if err := vm.doReadVals(src, dests, name == "READLN", line); err != nil {
+			if err == io.EOF {
+				return pasErr("end of file", line, 0)
+			}
 			return err
 		}
 		vm.push(vm.dummy())
@@ -902,13 +932,12 @@ func (vm *pVM) std(name string, n, line int) error {
 		return nil
 	case "DISPOSE":
 		if n >= 1 {
-			lv, err := vm.popAddr()
+			v, err := vm.pop()
 			if err != nil {
 				return err
 			}
-			if lv.ptr != nil {
-				lv.ptr.live = false
-				lv.ptr = nil
+			if v.ptr != nil {
+				v.ptr.live = false
 			}
 		}
 		vm.push(vm.dummy())
@@ -1017,48 +1046,7 @@ func (vm *pVM) std(name string, n, line int) error {
 }
 
 func (vm *pVM) openFile(lv *pVal, fname string, rewrite bool) error {
-	rt := vm.rt
-	if fname == "" {
-		fname = "FILE.DAT"
-	}
-	f := &pFile{text: true, name: fname}
-	u := unwrapType(lv.typ)
-	if u != nil && u.kind == tyFile {
-		f.text = false
-		f.elemType = u.elem
-		if f.elemType != nil {
-			f.buffer = zeroVal(f.elemType)
-		}
-	} else {
-		f.buffer = pVal{typ: rt.prog.charType}
-	}
-	if rewrite {
-		f.mode = 2
-		f.eof = true
-	} else {
-		f.mode = 1
-		if f.text {
-			if rt.host.OpenRead != nil {
-				body, err := rt.host.OpenRead(fname)
-				if err != nil {
-					return err
-				}
-				f.body = body
-				f.r = bufio.NewReader(strings.NewReader(body))
-				f.buf = body
-			}
-			rt.fillTextBuffer(f)
-		} else if old := rt.files[fname]; old != nil && !old.text {
-			f.elems = old.elems
-			f.epos = 0
-			rt.fillTypedBuffer(f)
-		} else {
-			f.eof = true
-		}
-	}
-	lv.file = f
-	rt.files[fname] = f
-	return nil
+	return vm.rt.openPascalFile(lv, fname, rewrite)
 }
 
 func (vm *pVM) doReadVals(src *pFile, dests []*pVal, ln bool, line int) error {
@@ -1122,6 +1110,7 @@ func (vm *pVM) doReadVals(src *pFile, dests []*pVal, ln bool, line int) error {
 		if src.pos >= len(src.buf) || (src.pos < len(src.buf) && src.buf[src.pos] == '\n') {
 			src.eoln = true
 		}
+		rt.syncTextFlags(src)
 	}
 	if ln {
 		if src.pos < len(src.buf) {
@@ -1132,6 +1121,7 @@ func (vm *pVM) doReadVals(src *pFile, dests []*pVal, ln bool, line int) error {
 			}
 		}
 		src.eoln = true
+		rt.syncTextFlags(src)
 	}
 	return nil
 }
