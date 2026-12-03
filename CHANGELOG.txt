@@ -10,6 +10,12 @@ The emulator identifies itself with whichever it is built from:
 SYS(CHR$(1)) and the login banner both report it.
 
 
+V7.2-19   in progress
+---------------------
+
+  Development after V7.2-18.
+
+
 V7.2-18   03-Dec-2026
 ---------------------
 

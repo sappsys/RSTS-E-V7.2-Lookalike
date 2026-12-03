@@ -24,9 +24,9 @@ import (
 // for its own releases, so a build reports the release it came from. Bump
 // Version and everything else follows.
 const (
-	Version       = "7.2-18"
-	SystemRelease = "V" + Version           // V7.2-18
-	SystemName    = "RSTS " + SystemRelease // RSTS V7.2-18
+	Version       = "7.2-19"
+	SystemRelease = "V" + Version           // V7.2-19
+	SystemName    = "RSTS " + SystemRelease // RSTS V7.2-19
 	SystemLong    = "RSTS/E " + SystemRelease
 )
 
