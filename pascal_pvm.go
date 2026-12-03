@@ -1072,12 +1072,18 @@ func (vm *pVM) doReadVals(src *pFile, dests []*pVal, ln bool, line int) error {
 		switch {
 		case t != nil && t.kind == tyChar:
 			if s == "" {
-				lv.i = 10
-				lv.s = "\n"
+				// ISO 7185 §6.9.5: READ at end-of-line delivers a space.
+				lv.i = 32
+				lv.s = " "
 			} else {
-				lv.i = int64(s[0])
-				lv.s = s[:1]
+				ch := s[0]
 				src.pos++
+				// ISO 7185 §6.9.5: the end-of-line mark is delivered as a space.
+				if ch == '\n' {
+					ch = ' '
+				}
+				lv.i = int64(ch)
+				lv.s = string(ch)
 			}
 		case t != nil && t.isPackedCharArray():
 			line := strings.TrimRight(s, "\n")

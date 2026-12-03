@@ -216,7 +216,7 @@ func (m *Machine) doPrintUsing(s stmt) error {
 	if err != nil {
 		return err
 	}
-	newline := s.trailing != "NONE"
+	newline := s.trailing == "NL"
 	if s.hasChan {
 		ch, err := m.evalNum(s.channel)
 		if err != nil {

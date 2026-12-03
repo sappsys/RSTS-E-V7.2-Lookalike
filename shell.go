@@ -107,6 +107,9 @@ QUE [filespec]              print queue; QUE/LI  QUMRUN
 QUE/DE n                    delete your job; others (privileged)
 BACKUP [filespec] [MT0:]    copy files to a magtape image (also BCK)
 BACKUP/RE [MT0:]            restore from that image
+SORT filespec [/KEY:n] [/DESCEND] [/NUM] [/OUTPUT:file]
+                            sort lines of a text file (in-place or /OUTPUT)
+RUNOFF filespec             format a .RNO document file (also RNO)
 SUBMIT filespec             run a command file as a detached job
 QUOLST                      disk and job quota for this account
 QUOLST [p,pn]               (privileged) another account's quotas
@@ -560,11 +563,11 @@ attached:  SYSTAT/D  is the same as  SYSTAT /D.
   SYSTAT/F            full job display with RTS
   SYSTAT/N            no header
   SYSTAT/U  WHO       logged-in jobs only
+  SYSTAT/P            privileged jobs only ([1,*] accounts)
   SYSTAT/D            disks (packs, pack ID, Pub/Pri)
   SYSTAT/K  /T        keyboards / terminals
   SYSTAT/M            memory
   SYSTAT/R            run-time systems (BASIC and RSX)
-  SYSTAT/S            system statistics
   SYSTAT/S            system statistics
   SYSTAT/B            busy devices
   SYSTAT/H            hardware
@@ -609,7 +612,7 @@ and attached switches work: SYSTAT/D, DISMOU DB1:, HLP DISK.
   HELLO  BYE  PASSWORD
   EXIT  QUIT              at Bye, stop the emulator
   DIR  CAT  TYPE  COPY  PIP  KILL  UNSAVE  NAME
-  PLEASE  QUE  QUMRUN  SUBMIT  QUOLST  BACKUP  BCK  CCL
+  PLEASE  QUE  QUMRUN  SUBMIT  QUOLST  BACKUP  BCK  SORT  RUNOFF  CCL
   ASSIGN  DEASSIGN
   NEW  OLD  SAVE  REPLACE  COMPILE  LIST  LISTNH  RUN  RUNNH  CONT
   EDIT  VTEDIT  RENUM  RENUMBER  DELETE  CLEAR  SET  TTYSET
@@ -631,7 +634,7 @@ and attached switches work: SYSTAT/D, DISMOU DB1:, HLP DISK.
   QUOLST/SET  QUOLST/JOB      (privileged)
   PLEASE/LI  PLEASE/RE        (privileged or console)
 
-Type HELP topic. Topics: LOGIN FILES BASIC LANG PASCAL FN COMMANDS SYSTAT
+Type HELP topic. Topics: LOGIN FILES BASIC LANG PASCAL FN COMMANDS SYSTAT SORT RUNOFF
 SHOW DISKS ACCOUNTS COMPILE HARDWARE SWITCH INIT TELNET JOBS SET QUE CCL QUOLST
 PLEASE
 `,
@@ -693,14 +696,44 @@ a file that would go over it is error 4, ?No room for user on device,
 including PRINT #. JobQuota is how many jobs that account may have
 logged in at once (zero means no limit).
 `,
+	"SORT": `SORT sorts the lines of a text file and writes the result back
+in-place (or to a different file with /OUTPUT).
+
+  SORT filespec
+  SORT filespec /KEY:n         sort by field n (space/tab-delimited)
+  SORT filespec /DESCEND       reverse (descending) order
+  SORT filespec /NUM           numeric comparison on key field
+  SORT filespec /OUTPUT:out    write to out instead of filespec
+
+Fields are numbered from 1. Without /KEY the whole line is compared.
+Maximum 2000 lines.
+`,
+	"RUNOFF": `RUNOFF formats a text document from .RNO source (also typed as RNO).
+
+  RUNOFF filespec.RNO
+
+Formatting commands start with a dot in column 1:
+  .LM n           left margin (default 0)
+  .RM n           right margin (default 72)
+  .HL n text      heading level n (1-6)
+  .P              paragraph break (blank line + indent)
+  .I n            indent next line by n extra spaces
+  .B n            blank lines (default 1)
+  .SKIP n         same as .B
+  .CENTER text    centre a line
+  .LITERAL / .END LITERAL    copy lines verbatim
+  .FILL / .NO FILL           word-wrap (default on) or verbatim
+  .TITLE text     running page title
+  .SUBTITLE text  running subtitle
+`,
 	"CCL": `CCL installs a program as a keyboard command, the way UTILITY did.
 
   CCL name=filespec     (privileged)  RUN that program when name is typed
   CCL/DE name           (privileged)  remove it
   CCL                   list installed commands
 
-PIP, DIR, SYSTAT, QUE, PLEASE, BACKUP, SUBMIT, QUOLST, UTILITY, TTYSET
-and CCL itself are BASIC-PLUS programs in [1,2] (TYPE SYSTAT.BAS).
+PIP, DIR, SYSTAT, QUE, PLEASE, BACKUP, SUBMIT, SORT, RUNOFF, QUOLST,
+UTILITY, TTYSET and CCL itself are BASIC-PLUS programs in [1,2].
 Unique prefixes of those names RUN the CUSP. Additional CCL names must
 not collide with a built-in command.
 
@@ -821,6 +854,8 @@ RUN interprets that bytecode. LIST and TYPE cannot recover the source.
   COMPILE PAYROL          .BAS then .PAS, else memory, to .BAC / .PAC
   COMPILE PAYROL.PAS      that file only, to PAYROL.PAC
   COMPILE PAYROL<232>     (privileged) with protection 232
+  COMPILE/CREF            compile and print a cross-reference listing
+  COMPILE/CR PAYROL       /CREF on a named file
 
 Protection bits (V7.2):
   64   compiled / executable
@@ -2005,6 +2040,10 @@ func (s *Shell) dispatchCmd(verb, rest string) error {
 		return s.runLibraryCUSP("QUMRUN", rest)
 	case "BACKUP", "BCK":
 		return s.runLibraryCUSP("BACKUP", rest)
+	case "SORT":
+		return s.runLibraryCUSP("SORT", rest)
+	case "RUNOFF", "RNO":
+		return s.runLibraryCUSP("RUNOFF", rest)
 	case "SUBMIT", "BATCH":
 		return s.runLibraryCUSP("SUBMIT", rest)
 	case "QUOLST", "QUOTA":
@@ -2165,6 +2204,8 @@ var keyboardCmds = []string{
 	"PASSWORD", "CREATE", "REACT", "ACCOUNT", "SHOW", "REMOVE",
 	"CONT", "SET", "TTYSET", "ASSIGN", "DEASSIGN",
 	"BACKUP", "BCK",
+	"SORT",
+	"RUNOFF", "RNO",
 	"SWITCH",
 	"RENUM", "RENUMBER", "RESEQ", "RESEQUENCE",
 	"EDIT", "VTEDIT",
@@ -2842,6 +2883,8 @@ var helpAlias = map[string]string{
 	"NAME": "FILES", "UNSAVE": "FILES", "FILENAMES": "FILES", "FIT": "FILES",
 	"DIRECT": "FILES", "QUOLST": "QUOLST", "QUOTA": "QUOLST",
 	"BACKUP": "FILES", "BCK": "FILES", "RESTORE": "FILES",
+	"SORT": "SORT",
+	"RUNOFF": "RUNOFF", "RNO": "RUNOFF",
 	"HELLO": "LOGIN", "BYE": "LOGIN", "LOGOUT": "LOGIN", "EXIT": "LOGIN",
 	"PASSWORD": "ACCOUNTS", "REACT": "ACCOUNTS", "CREATE": "ACCOUNTS",
 	"NEW": "BASIC", "OLD": "BASIC", "SAVE": "BASIC", "RUN": "BASIC",
@@ -3523,12 +3566,23 @@ func (s *Shell) cmdCompile(rest string) error {
 	if err != nil {
 		return err
 	}
+	cref := false
+	if sw, arg := parseCmdSwitches(rest); switchOn(sw, "CR", "CREF") {
+		cref = true
+		rest = arg
+	}
 	name := strings.TrimSpace(rest)
 	if name == "" || strings.HasPrefix(name, "<") {
 		if s.pascalOn {
 			return s.compilePascalMemory(name)
 		}
-		return s.compileBasicMemory(name)
+		if err := s.compileBasicMemory(name); err != nil {
+			return err
+		}
+		if cref {
+			basicCrossRef(s.Basic.Program, s.Basic.ProgramName, s.out)
+		}
+		return nil
 	}
 	spec, err := s.parseSpec(name, "")
 	if err != nil {
@@ -3548,13 +3602,13 @@ func (s *Shell) cmdCompile(rest string) error {
 		case "PAS":
 			return s.compilePascalFile(spec, prot)
 		default:
-			return s.compileBasicFile(spec, prot)
+			return s.compileBasicFileWithCREF(spec, prot, cref)
 		}
 	}
 	bas := spec
 	bas.Ext = "BAS"
 	if s.Disk.Exists(bas, acct.Proj, acct.Prog, s.priv()) {
-		return s.compileBasicFile(bas, prot)
+		return s.compileBasicFileWithCREF(bas, prot, cref)
 	}
 	pas := spec
 	pas.Ext = "PAS"
@@ -3564,7 +3618,13 @@ func (s *Shell) cmdCompile(rest string) error {
 	if s.pascalOn {
 		return s.compilePascalMemory(name)
 	}
-	return s.compileBasicMemory(name)
+	if err := s.compileBasicMemory(name); err != nil {
+		return err
+	}
+	if cref {
+		basicCrossRef(s.Basic.Program, s.Basic.ProgramName, s.out)
+	}
+	return nil
 }
 
 func (s *Shell) compileProt(spec FileSpec) (int, error) {
@@ -3639,6 +3699,37 @@ func (s *Shell) compileBasicFile(spec FileSpec, prot int) error {
 	out.ExtGiven = true
 	out.ProtSet = false
 	return s.Disk.WriteText(out, acct.Proj, acct.Prog, s.accountPriv(), wrapPcode(img), prot)
+}
+
+func (s *Shell) compileBasicFileWithCREF(spec FileSpec, prot int, cref bool) error {
+	acct, err := s.needLogin()
+	if err != nil {
+		return err
+	}
+	text, err := s.Disk.ReadText(spec, acct.Proj, acct.Prog, s.priv())
+	if err != nil {
+		return err
+	}
+	if strings.HasPrefix(text, bacMagic) || strings.HasPrefix(text, pacMagic) {
+		return fsErr("Compiled file")
+	}
+	img, err := compileSourceText(text)
+	if err != nil {
+		return err
+	}
+	out := spec
+	out.Ext = "BAC"
+	out.ExtGiven = true
+	out.ProtSet = false
+	if err := s.Disk.WriteText(out, acct.Proj, acct.Prog, s.accountPriv(), wrapPcode(img), prot); err != nil {
+		return err
+	}
+	if cref {
+		tmp := NewMachine(IO{})
+		_ = tmp.LoadSource(text, "CREF")
+		basicCrossRef(tmp.Program, spec.Name, s.out)
+	}
+	return nil
 }
 
 func (s *Shell) compilePascalFile(spec FileSpec, prot int) error {

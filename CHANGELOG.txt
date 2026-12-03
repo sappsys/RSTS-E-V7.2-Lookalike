@@ -10,10 +10,70 @@ The emulator identifies itself with whichever it is built from:
 SYS(CHR$(1)) and the login banner both report it.
 
 
-V7.2-18   in progress
+V7.2-18   03-Dec-2026
 ---------------------
 
-  Development after V7.2-17.
+https://github.com/sappsys/RSTS-E-V7.2-Lookalike/releases/tag/V7.2-18
+
+  Bug fixes
+  ---------
+  PRINT USING trailing comma now suppresses the newline (plus.go).
+  Previously any non-"NL" trailing setting suppressed the newline; it
+  now only suppresses when the trailing is "NL", so a bare PRINT USING
+  without a trailing comma correctly outputs a newline.
+
+  PRINT USING dollar sign / leading sign ordering corrected (using.go).
+  Leading-$ format now produces "$-12.50" (sign before digit body) and
+  not "−$12.50". Trailing + / - sign fields (e.g. "###.##-") are also
+  handled separately from leading-sign fields, with the sign character
+  placed at the right end of the numeric output.
+
+  Pascal text-file f^ and READ of char at EOL now delivers a space (chr
+  32) instead of a newline (chr 10), per ISO 7185 §6.9.5 (pascal_eval.go,
+  pascal_pvm.go).
+
+  Pascal constant-expression MOD now uses floor division (non-negative
+  remainder), consistent with the runtime (pascal_check.go). DIV uses
+  truncation-toward-zero throughout, as ISO 7185 §6.7.2.2 requires.
+
+  New features
+  ------------
+  SYSTAT/P filters the job listing to privileged [1,*] accounts only.
+
+  PLEASE now delivers its alert to KB0: (the operator console). The
+  system always reserves slot 1 for the console so it gets KB0: even
+  when users are connected first (system.go). The alert includes a
+  BEL character (chr 7) to ring the terminal (please.go).
+
+  SWITCH RSX (rts.go): the RSX MCR prompt now handles:
+    RUN $NAME     — dispatches to the matching library CUSP
+    MCR verb args — same CUSP dispatch
+    bare CUSP name at the MCR prompt (PIP, DIR, SYSTAT, etc.)
+  Supported CUSPs at the MCR prompt: PIP, DIR/DIRECT/CAT, SYSTAT/SYS/WHO,
+  QUE/QUEUE, SORT, RUNOFF/RNO, BACKUP/BCK, SUBMIT/BATCH, PLEASE,
+  QUOLST, CCL, TTYSET, UTILITY.
+
+  New CUSPs (BASIC-PLUS programs in [1,2])
+  -----------------------------------------
+  SORT (cusps/SORT.BAS) — sorts lines of a text file. Switches:
+    /KEY:n      sort by whitespace-delimited field number n
+    /DESCEND    reverse (descending) order
+    /NUM        numeric comparison on the key field
+    /OUTPUT:f   write sorted output to f instead of in-place
+  Uses Shellsort (Shell 1959, gap-halving). Maximum 2000 lines.
+
+  RUNOFF (cusps/RUNOFF.BAS) — DEC RUNOFF-compatible document formatter
+  for .RNO source files. Supported commands: .LM, .RM, .HL, .P, .B /
+  .SKIP, .I, .C / .CENTER, .LITERAL / .END, .FILL / .NF. Word-wrap
+  (fill mode) is on by default; right margin defaults to 72 columns.
+
+  COMPILE/CREF (also /CR) — after compiling a BASIC-PLUS program,
+  prints a cross-reference listing showing each variable (scalar and
+  array) and all line numbers where it appears. Works for both in-memory
+  and named-file compilation.
+
+  HELP SORT, HELP RUNOFF added. SORT and RUNOFF appear in HELP COMMANDS
+  and are reachable from the RSX MCR prompt via RUN $SORT etc.
 
 
 V7.2-17   25-Aug-2026

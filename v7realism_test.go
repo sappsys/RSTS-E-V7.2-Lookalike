@@ -57,16 +57,22 @@ func TestSwitchRSX(t *testing.T) {
 	out.Reset()
 	sh.cmdHelp("")
 	text = out.String()
-	if !strings.Contains(text, "SWITCH") || !strings.Contains(text, "RUN") {
+	if !strings.Contains(text, "SWITCH") || !strings.Contains(text, "RUN") ||
+		!strings.Contains(text, "PIP") || !strings.Contains(text, "DIR") {
 		t.Fatalf("RSX HELP: %q", text)
 	}
-	if strings.Contains(text, "DIR") || strings.Contains(text, "PIP") || strings.Contains(text, "NEW") {
+	if strings.Contains(text, "NEW ") || strings.Contains(text, "OLD ") {
 		t.Fatalf("RSX HELP listed BASIC commands: %q", text)
 	}
 	out.Reset()
 	sh.cmdHelp("DIR")
-	if !strings.Contains(out.String(), "No help") {
+	if strings.Contains(out.String(), "No help") {
 		t.Fatalf("RSX HELP DIR: %q", out.String())
+	}
+	out.Reset()
+	sh.cmdHelp("NEW")
+	if !strings.Contains(out.String(), "No help") {
+		t.Fatalf("RSX HELP NEW: %q", out.String())
 	}
 	if err := sh.cmdSwitch("BASIC"); err != nil {
 		t.Fatal(err)

@@ -133,11 +133,26 @@ func (sys *System) Attach(remote string) (*Job, error) {
 	if len(sys.jobs) >= sys.Config.MaxUsers {
 		return nil, ErrBusy
 	}
+	isConsole := remote == "CONSOLE"
 	n := 0
-	for i := 1; i <= sys.Config.MaxUsers; i++ {
-		if sys.jobs[i] == nil {
-			n = i
-			break
+	if isConsole {
+		// Console always gets job 1 → KB0: so it is the operator keyboard.
+		if sys.jobs[1] == nil {
+			n = 1
+		}
+	}
+	if n == 0 {
+		// Non-console connections start at slot 2 when a console is configured,
+		// keeping KB0: reserved for the operator even before it connects.
+		start := 1
+		if sys.Config.Console && !isConsole {
+			start = 2
+		}
+		for i := start; i <= sys.Config.MaxUsers; i++ {
+			if sys.jobs[i] == nil {
+				n = i
+				break
+			}
 		}
 	}
 	if n == 0 {

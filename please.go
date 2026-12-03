@@ -86,7 +86,8 @@ func (sys *System) sendPlease(from *Shell, text string) error {
 	_ = sys.savePlease(q)
 	console := sys.console
 	sys.mu.Unlock()
-	line := fmt.Sprintf("\nPLEASE %d from %s %s:\n  %s\n", id, who, kb, text)
+	// Bell + message so the operator on KB0: is alerted immediately.
+	line := fmt.Sprintf("\007\nPLEASE %d from %s %s:\n  %s\n", id, who, kb, text)
 	if console != nil && console.out != nil {
 		fmt.Fprint(console.out, line)
 	}

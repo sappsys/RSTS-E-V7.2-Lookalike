@@ -31,11 +31,14 @@ var libraryCUSPFile = map[string]string{
 	"UTILITY": "UTILITY",
 	"TTYSET":  "TTYSET",
 	"CCL":     "CCL",
+	"SORT":    "SORT",
+	"RUNOFF":  "RUNOFF",
+	"RNO":     "RUNOFF",
 }
 
 func isLibraryCUSP(name string) bool {
 	switch strings.ToUpper(strings.TrimSpace(name)) {
-	case "PIP", "DIRECT", "SYSTAT", "QUE", "QUMRUN", "PLEASE", "BACKUP", "SUBMIT", "QUOLST", "UTILITY", "TTYSET", "CCL":
+	case "PIP", "DIRECT", "SYSTAT", "QUE", "QUMRUN", "PLEASE", "BACKUP", "SUBMIT", "QUOLST", "UTILITY", "TTYSET", "CCL", "SORT", "RUNOFF":
 		return true
 	}
 	return false
@@ -145,6 +148,8 @@ func (sys *System) seedDefaultCCL() error {
 		{Name: "UTILITY", Spec: "$UTILITY.BAC"},
 		{Name: "TTYSET", Spec: "$TTYSET.BAC"},
 		{Name: "CCL", Spec: "$CCL.BAC"},
+		{Name: "SORT", Spec: "$SORT.BAC"},
+		{Name: "RUNOFF", Spec: "$RUNOFF.BAC"},
 	}
 	return sys.saveCCL(entries)
 }

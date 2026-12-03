@@ -567,7 +567,8 @@ func (c *pChecker) constVal(e *pExpr) (pVal, *pType) {
 				c.fail("division by zero", e.line, e.col)
 				return pVal{typ: c.intType}, c.intType
 			}
-			return pVal{typ: c.intType, i: x.i % y.i}, c.intType
+			_, m := isoDivMod(x.i, y.i)
+			return pVal{typ: c.intType, i: m}, c.intType
 		case tkEq, tkNe, tkLt, tkLe, tkGt, tkGe:
 			cmp := compareVal(x, y)
 			ok := false

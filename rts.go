@@ -44,23 +44,31 @@ func (s *Shell) cmdSwitch(rest string) error {
 const helpRSX = `RSX MCR. Commands at > :
 
   SWITCH [BASIC|RSX]    run-time system (SWITCH BASIC returns to Ready)
-  RUN filespec          run a .TSK
+  RUN filespec          run a .TSK (or $PIP, $DIR, $SYSTAT …)
+  MCR command [args]    run an MCR command directly
+  PIP [args]            file operations (copy, delete, rename, list)
+  DIR [filespec]        directory listing
+  COPY src dst          copy a file
+  SYSTAT [/switches]    system status
+  WHO                   logged-in users
+  MOUNT dev: pack       mount a disk pack
+  DISMOUNT dev:         dismount a disk pack
   BYE                   log off
   HELLO                 log in as another user
-  HELP [command]        this list, or SWITCH / RUN / BYE / HELLO
+  HELP [command]        this list
 
-This system does not execute MACRO-11 tasks. RUN of a .TSK is
-?Can't find file or account, or ?Not a task if the file exists.
-BASIC CUSPs (and numbered BASIC lines) need SWITCH BASIC.
+RUN $NAME runs the system task NAME as a CUSP (PIP, DIR, SYSTAT, etc.).
+MCR NAME runs the same way. BASIC-PLUS programs need SWITCH BASIC.
 `
 
 const helpRSXRun = `RUN filespec
 
-Under RSX the default extension is .TSK. BASIC-PLUS .BAS / .BAC and
-Pascal are Wrong RTS; SWITCH BASIC first.
+Under RSX the default extension is .TSK. Use RUN $NAME for system
+tasks: RUN $PIP, RUN $DIR, RUN $SYSTAT, RUN $SORT, RUN $RUNOFF.
+BASIC-PLUS .BAS / .BAC and Pascal are Wrong RTS; SWITCH BASIC first.
 
-This system does not execute MACRO-11. A missing file is
-?Can't find file or account. A file named .TSK is ?Not a task.
+This system does not execute MACRO-11 binaries. A file named .TSK
+that is not a known system task is ?Not a task.
 `
 
 const helpRSXBye = `HELLO [ppn]         log in (password prompt)
@@ -91,6 +99,10 @@ func (s *Shell) cmdHelpRSX(rest string) {
 		fmt.Fprintln(s.out, strings.TrimRight(helpText["SWITCH"], "\n"))
 	case "RUN":
 		fmt.Fprintln(s.out, strings.TrimRight(helpRSXRun, "\n"))
+	case "PIP":
+		fmt.Fprintln(s.out, strings.TrimRight(helpText["FILES"], "\n"))
+	case "SYSTAT":
+		fmt.Fprintln(s.out, strings.TrimRight(helpText["SYSTAT"], "\n"))
 	case "BYE":
 		fmt.Fprintln(s.out, strings.TrimRight(helpRSXBye, "\n"))
 	}
@@ -103,7 +115,9 @@ func matchRSXHelp(topic string) string {
 	opts := []struct{ name, canon string }{
 		{"HELP", "HELP"}, {"HLP", "HELP"},
 		{"SWITCH", "SWITCH"}, {"RSX", "SWITCH"}, {"RTS", "SWITCH"},
-		{"RUN", "RUN"},
+		{"RUN", "RUN"}, {"MCR", "RUN"},
+		{"PIP", "PIP"}, {"DIR", "PIP"}, {"COPY", "PIP"},
+		{"SYSTAT", "SYSTAT"}, {"SYS", "SYSTAT"}, {"WHO", "SYSTAT"},
 		{"BYE", "BYE"}, {"LOGOUT", "BYE"}, {"EXIT", "BYE"}, {"QUIT", "BYE"},
 		{"HELLO", "BYE"}, {"LOGIN", "BYE"},
 	}
@@ -126,6 +140,34 @@ func matchRSXHelp(topic string) string {
 	return canon
 }
 
+// rsxCUSPs maps MCR/RUN $xxx names to library CUSP names.
+var rsxCUSPs = map[string]string{
+	"PIP": "PIP", "DIR": "DIRECT", "DIRECT": "DIRECT", "CAT": "DIRECT",
+	"SYSTAT": "SYSTAT", "SYS": "SYSTAT", "WHO": "SYSTAT",
+	"QUE": "QUE", "QUEUE": "QUE",
+	"SORT": "SORT", "RUNOFF": "RUNOFF", "RNO": "RUNOFF",
+	"BACKUP": "BACKUP", "BCK": "BACKUP",
+	"SUBMIT": "SUBMIT", "BATCH": "SUBMIT",
+	"PLEASE": "PLEASE",
+	"QUOLST": "QUOLST",
+	"CCL": "CCL",
+	"TTYSET": "TTYSET",
+	"UTILITY": "UTILITY",
+}
+
+// dispatchMCR runs an MCR verb+args: maps to a library CUSP when known,
+// otherwise reports the error RSX would give for a missing task.
+func (s *Shell) dispatchMCR(verb, rest string) {
+	v := strings.ToUpper(verb)
+	if cusp, ok := rsxCUSPs[v]; ok {
+		if err := s.runLibraryCUSP(cusp, rest); err != nil {
+			fmt.Fprintf(s.out, "?%s\n", strings.TrimPrefix(err.Error(), "?"))
+		}
+		return
+	}
+	fmt.Fprintf(s.out, "?Invalid command -- %s\n", verb)
+}
+
 func (s *Shell) rsxTurn() error {
 	fmt.Fprint(s.out, ">")
 	line, err := s.readLine("")
@@ -146,18 +188,35 @@ func (s *Shell) rsxTurn() error {
 	case "SWITCH":
 		return s.cmdSwitch(rest)
 	case "RUN":
-		s.cmdRun(rest, false)
+		// RUN $NAME → system CUSP; RUN filespec → RSX task lookup
+		name := strings.TrimSpace(rest)
+		if strings.HasPrefix(name, "$") {
+			taskVerb, taskRest := splitVerb(strings.TrimPrefix(name, "$"))
+			s.dispatchMCR(taskVerb, taskRest)
+		} else {
+			s.runRSX(rest)
+		}
+		return nil
+	case "MCR":
+		// MCR verb [args] — direct MCR command
+		mverb, mrest := splitVerb(strings.TrimSpace(rest))
+		s.dispatchMCR(mverb, mrest)
 		return nil
 	case "BYE", "LOGOUT", "EXIT", "QUIT":
 		s.cmdBye(rest)
 		return nil
 	case "HELP", "HLP":
-		s.cmdHelp(rest)
+		s.cmdHelpRSX(rest)
 		return nil
 	case "HELLO", "LOGIN":
 		s.cmdHello(rest)
 		return nil
 	default:
+		// Also accept bare CUSP names at the MCR prompt directly.
+		if _, ok := rsxCUSPs[verb]; ok {
+			s.dispatchMCR(verb, rest)
+			return nil
+		}
 		fmt.Fprintln(s.out, "?Invalid command")
 		return nil
 	}

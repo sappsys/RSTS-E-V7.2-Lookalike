@@ -324,7 +324,7 @@ func (sys *System) runOnTerm(job *Job, out io.Writer, term terminal, remote, log
 
 func (s *Shell) cmdSystat(rest string) {
 	s.syncJob()
-	full, noHdr, loggedOnly := false, false, false
+	full, noHdr, loggedOnly, privOnly := false, false, false, false
 	want := ""
 	sections := map[byte]bool{}
 	for _, tok := range switchTokens(rest) {
@@ -345,6 +345,8 @@ func (s *Shell) cmdSystat(rest string) {
 			noHdr = true
 		case "U", "W", "L":
 			loggedOnly = true
+		case "P":
+			privOnly = true
 		case "A":
 			for _, c := range "JDBKMRSH" {
 				sections[byte(c)] = true
@@ -365,8 +367,8 @@ func (s *Shell) cmdSystat(rest string) {
 			sections['B'] = true
 		case "H":
 			sections['H'] = true
-		case "O", "P":
-			// /O output file and /P privileged-only were CUSP switches; ignored here
+		case "O":
+			// /O output file — CUSP switch, ignored here
 		default:
 			fmt.Fprintf(s.out, "?SYSTAT/%s not implemented\n", sw)
 			return
@@ -379,7 +381,7 @@ func (s *Shell) cmdSystat(rest string) {
 		fmt.Fprintf(s.out, "Status of %s  at  %s  %s\n\n", SystemName, NowDate(), NowTime())
 	}
 	if sections['J'] {
-		s.printSystatJobs(want, full, loggedOnly)
+		s.printSystatJobs(want, full, loggedOnly, privOnly)
 	}
 	if sections['D'] {
 		s.printDisks(true)
@@ -404,7 +406,7 @@ func (s *Shell) cmdSystat(rest string) {
 	}
 }
 
-func (s *Shell) printSystatJobs(want string, full, loggedOnly bool) {
+func (s *Shell) printSystatJobs(want string, full, loggedOnly, privOnly bool) {
 	var jobs []Job
 	if s.sys != nil {
 		jobs = s.sys.JobList()
@@ -427,6 +429,16 @@ func (s *Shell) printSystatJobs(want string, full, loggedOnly bool) {
 			}
 		}
 		jobs = live
+	}
+	if privOnly {
+		var priv []Job
+		for _, j := range jobs {
+			// [1,*] accounts are privileged; also keep the LOGINS entry
+			if j.Who == "*****" || strings.HasPrefix(j.Who, "[1,") {
+				priv = append(priv, j)
+			}
+		}
+		jobs = priv
 	}
 	if full {
 		fmt.Fprintln(s.out, "Job    Who       Where  What      Size  State   Run-Time   RTS")

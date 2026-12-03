@@ -1519,12 +1519,18 @@ func (rt *pRT) doRead(args []*pExpr, ln bool) (pVal, error) {
 		switch {
 		case t != nil && t.kind == tyChar:
 			if s == "" {
-				lv.i = 10
-				lv.s = "\n"
+				// ISO 7185 §6.9.5: READ at end-of-line delivers a space.
+				lv.i = 32
+				lv.s = " "
 			} else {
-				lv.i = int64(s[0])
-				lv.s = s[:1]
+				ch := s[0]
 				src.pos++
+				// ISO 7185 §6.9.5: the end-of-line mark is delivered as a space.
+				if ch == '\n' {
+					ch = ' '
+				}
+				lv.i = int64(ch)
+				lv.s = string(ch)
 			}
 		case t != nil && t.isPackedCharArray():
 			line := strings.TrimRight(s, "\n")
@@ -1765,8 +1771,14 @@ func (rt *pRT) fillTextBuffer(f *pFile) {
 		return
 	}
 	ch := f.buf[f.pos]
-	f.buffer = pVal{typ: rt.prog.charType, i: int64(ch), s: string(ch)}
 	f.eoln = ch == '\n'
+	// ISO 7185 §6.9.5: when positioned at the end-of-line mark the buffer
+	// variable holds a space, not the newline character.
+	bufCh := ch
+	if f.eoln {
+		bufCh = ' '
+	}
+	f.buffer = pVal{typ: rt.prog.charType, i: int64(bufCh), s: string(bufCh)}
 	f.eof = false
 }
 

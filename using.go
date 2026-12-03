@@ -113,7 +113,10 @@ func formatNumericField(field string, v value) string {
 	afterDot := false
 	dollar := strings.Contains(field, "$")
 	star := strings.Contains(field, "*")
-	plus := strings.HasPrefix(field, "+") || strings.HasSuffix(field, "+")
+	// Leading + always shows sign before number. Trailing + or - places the
+	// sign character at the right end of the field.
+	plus := strings.HasPrefix(field, "+")
+	trailSign := !plus && (strings.HasSuffix(field, "+") || strings.HasSuffix(field, "-"))
 	for _, ch := range field {
 		switch ch {
 		case '.':
@@ -177,7 +180,20 @@ func formatNumericField(field string, v value) string {
 	if dollar {
 		prefix = "$"
 	}
-	body := prefix + sign + num
+	var body string
+	if trailSign {
+		// Sign character goes at the right end; + shows + or -, - shows - or space.
+		sigCh := " "
+		if neg {
+			sigCh = "-"
+		} else if strings.HasSuffix(field, "+") {
+			sigCh = "+"
+		}
+		body = prefix + num + sigCh
+	} else {
+		// Sign (and currency) precede the digits: -$12.50 not $-12.50.
+		body = sign + prefix + num
+	}
 	width := len(field)
 	if len(body) > width {
 		return "%" + body
