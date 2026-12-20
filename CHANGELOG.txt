@@ -10,10 +10,42 @@ The emulator identifies itself with whichever it is built from:
 SYS(CHR$(1)) and the login banner both report it.
 
 
-V7.2-19   in progress
+V7.2-19   20-Dec-2026
 ---------------------
 
-  Development after V7.2-18.
+https://github.com/sappsys/RSTS-E-V7.2-Lookalike/releases/tag/V7.2-19
+
+  Bug fixes
+  ---------
+  RSX MCR prompt missing OPR, QUOTA, QUMRUN (rts.go). The rsxCUSPs
+  dispatch table now includes OPR (→ PLEASE), QUOTA (→ QUOLST), and
+  QUMRUN so these verbs work at the MCR prompt via RUN $OPR, MCR OPR,
+  etc., matching the CCL keyboard dispatcher.
+
+  execCUSPNamed (cusp.go): SORT and RUNOFF were absent from the fallback
+  table and silently fell through to the default "Can't find file or
+  account". They are now explicit cases with the same result, making the
+  disk-required assumption clear in the code.
+
+  New features
+  ------------
+  36 additional DECUS BASIC-PLUS guest programs committed to
+  samples/100,100/ (CARDS.BAS, STORY.BAS, TRAP.BAS, FN*.BAS, and
+  others). They were on disk but untracked; anyone cloning the repo now
+  gets the full guest library.
+
+  Tests
+  -----
+  TestSortCUSP — sorts a text file, verifies ascending order.
+  TestSortCUSPDescend — SORT /DESCEND /NUM on a numeric file.
+  TestRunoffCUSP — RUNOFF heading and fill-mode output.
+  TestCompileCREF — COMPILE/CREF cross-reference listing for A%, B$, I%.
+
+  Documentation
+  -------------
+  CLAUDE.md (project instructions for Claude Code): key-files table
+  expanded from 8 to 24 entries; test-file list expanded from 4 to 10
+  entries with per-file coverage notes.
 
 
 V7.2-18   03-Dec-2026
