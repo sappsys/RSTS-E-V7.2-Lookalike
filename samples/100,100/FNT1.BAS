@@ -1,0 +1,6 @@
+6045	DEF FNT1$(T$)
+	: I8%=CVT$%(T$)
+	: IF I8%>=0% THEN FNT1$=TIME$(1440%-I8%)
+		ELSE FNT1$='        '
+6050	FNEND
+32767 I8%=FNC2%(0%) : END

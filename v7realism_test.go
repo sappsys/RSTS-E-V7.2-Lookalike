@@ -5,6 +5,126 @@ import (
 	"testing"
 )
 
+func TestSortCUSP(t *testing.T) {
+	sh, out := guestShell(t)
+
+	spec, err := ParseFileSpec("WORDS.DAT", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := "CHARLIE\nALPHA\nDELTA\nBRAVO\n"
+	if err := sh.Disk.WriteText(spec, 100, 100, false, input, defaultProt); err != nil {
+		t.Fatal(err)
+	}
+
+	out.Reset()
+	sh.Dispatch("SORT WORDS.DAT")
+	if strings.Contains(out.String(), "?") {
+		t.Fatalf("SORT error: %q", out.String())
+	}
+
+	out.Reset()
+	sh.Dispatch("TYPE WORDS.DAT")
+	got := out.String()
+	posA := strings.Index(got, "ALPHA")
+	posB := strings.Index(got, "BRAVO")
+	posC := strings.Index(got, "CHARLIE")
+	posD := strings.Index(got, "DELTA")
+	if posA < 0 || posB < 0 || posC < 0 || posD < 0 {
+		t.Fatalf("missing word in sorted output: %q", got)
+	}
+	if !(posA < posB && posB < posC && posC < posD) {
+		t.Fatalf("not sorted: %q", got)
+	}
+}
+
+func TestSortCUSPDescend(t *testing.T) {
+	sh, out := guestShell(t)
+
+	spec, err := ParseFileSpec("NUMS.DAT", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sh.Disk.WriteText(spec, 100, 100, false, "30\n10\n20\n", defaultProt); err != nil {
+		t.Fatal(err)
+	}
+
+	out.Reset()
+	sh.Dispatch("SORT NUMS.DAT /DESCEND /NUM")
+	if strings.Contains(out.String(), "?") {
+		t.Fatalf("SORT /DESCEND /NUM error: %q", out.String())
+	}
+
+	out.Reset()
+	sh.Dispatch("TYPE NUMS.DAT")
+	got := out.String()
+	pos10 := strings.Index(got, "10")
+	pos20 := strings.Index(got, "20")
+	pos30 := strings.Index(got, "30")
+	if pos10 < 0 || pos20 < 0 || pos30 < 0 {
+		t.Fatalf("missing number: %q", got)
+	}
+	if !(pos30 < pos20 && pos20 < pos10) {
+		t.Fatalf("not in descending order: %q", got)
+	}
+}
+
+func TestRunoffCUSP(t *testing.T) {
+	sh, out := guestShell(t)
+
+	spec, err := ParseFileSpec("DOC.RNO", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := ".LM 0\n.RM 40\n.HL 1 Test Title\n.P\nThis is a paragraph of text that should be wrapped by the formatter.\n"
+	if err := sh.Disk.WriteText(spec, 100, 100, false, src, defaultProt); err != nil {
+		t.Fatal(err)
+	}
+
+	out.Reset()
+	sh.Dispatch("RUNOFF DOC.RNO")
+	got := out.String()
+	if strings.Contains(got, "?") {
+		t.Fatalf("RUNOFF error: %q", got)
+	}
+	if !strings.Contains(got, "Test Title") {
+		t.Fatalf("RUNOFF missing heading: %q", got)
+	}
+	if !strings.Contains(got, "paragraph") {
+		t.Fatalf("RUNOFF missing body text: %q", got)
+	}
+}
+
+func TestCompileCREF(t *testing.T) {
+	sh, out := guestShell(t)
+
+	sh.Dispatch("NEW CRTEST")
+	sh.Dispatch("10 A%=1%")
+	sh.Dispatch("20 B$=\"HELLO\"")
+	sh.Dispatch("30 FOR I%=1% TO A%")
+	sh.Dispatch("40 PRINT B$")
+	sh.Dispatch("50 NEXT I%")
+	sh.Dispatch("60 END")
+
+	out.Reset()
+	if err := sh.cmdCompile("CRTEST/CREF"); err != nil {
+		t.Fatalf("COMPILE/CREF: %v", err)
+	}
+	got := out.String()
+	if !strings.Contains(got, "Cross-Reference") {
+		t.Fatalf("no CREF header: %q", got)
+	}
+	if !strings.Contains(got, "A%") {
+		t.Fatalf("A%% not in CREF: %q", got)
+	}
+	if !strings.Contains(got, "B$") {
+		t.Fatalf("B$ not in CREF: %q", got)
+	}
+	if !strings.Contains(got, "I%") {
+		t.Fatalf("I%% not in CREF: %q", got)
+	}
+}
+
 func TestLoggedOutSystat(t *testing.T) {
 	sh, err := NewShell(t.TempDir(), "", false)
 	if err != nil {

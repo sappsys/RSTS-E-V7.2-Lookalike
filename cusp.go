@@ -99,6 +99,9 @@ func (s *Shell) execCUSPNamed(name, rest string) error {
 		return s.cmdSet(rest)
 	case "CCL":
 		return s.cmdCCL(rest)
+	case "SORT", "RUNOFF":
+		// Pure-BASIC CUSPs; require an initialised disk — no Go fallback.
+		return fsErr("Can't find file or account")
 	default:
 		return fsErr("Can't find file or account")
 	}
